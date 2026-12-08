@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Nova Gestionale</title><link rel="icon" href="icon-192.png"><link rel="stylesheet" href="style.css"></head>
+<title>Nova Gestionale</title><link rel="icon" href="icon-192.png"><link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#0b1a22"><link rel="stylesheet" href="style.css"></head>
 <body>
 <div id="login" hidden></div>
 <div id="shell" hidden>
@@ -15,4 +15,5 @@
 <div id="toast" hidden></div>
 <script src="sistema.js"></script>
 <script src="app.js"></script>
+<script>if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});</script>
 </body></html>
