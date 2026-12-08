@@ -1,0 +1,399 @@
+'use strict';
+/* Nova Gestionale (PC) — parla solo col Worker Nova. */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const g = k => { try { return localStorage.getItem('gest_' + k) || ''; } catch { return ''; } };
+const sv = (k, v) => { try { v ? localStorage.setItem('gest_' + k, v) : localStorage.removeItem('gest_' + k); } catch {} };
+const pad = n => String(n).padStart(2, '0');
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const pD = x => { const [y, m, d] = x.split('-').map(Number); return new Date(y, m - 1, d); };
+const addD = (x, n) => { const d = pD(x); d.setDate(d.getDate() + n); return iso(d); };
+const MESI = ['Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre'];
+const fData = x => { const d = pD(x); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; };
+const fh = h => String(Math.round(h * 100) / 100).replace('.', ',');
+const dimen = n => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
+const ultimo = p => p.split('/').filter(Boolean).pop() || '';
+
+// ---------- server ----------
+const url = () => g('url') || 'https://nova-gateway.francesco-oddi-lavoro.workers.dev';
+async function api(path, o = {}) {
+  const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), o.timeout || 30000);
+  try {
+    const r = await fetch(url() + path, { method: o.method || (o.json !== undefined ? 'POST' : 'GET'), signal: ctl.signal, body: o.json !== undefined ? JSON.stringify(o.json) : o.body,
+      headers: { ...(g('key') ? { Authorization: 'Bearer ' + g('key') } : {}), ...(o.json !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(o.headers || {}) } });
+    if (!r.ok) {
+      let m = ''; try { m = (await r.json()).error; } catch {}
+      if (r.status === 401 && g('key')) { sv('key', ''); sv('user', ''); setTimeout(avvio, 0); throw new Error('Accesso scaduto: entra di nuovo.'); }
+      throw new Error(m || 'Errore ' + r.status);
+    }
+    return r;
+  } catch (e) { if (e.name === 'AbortError' || /Failed to fetch|Load failed|NetworkError/i.test(e.message)) throw new Error('Server non raggiungibile'); throw e; }
+  finally { clearTimeout(to); }
+}
+const aj = async (p, o) => (await api(p, o)).json();
+const toast = (t, ms = 3200) => { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => e.hidden = true, ms); };
+const copiaTesto = async t => { try { await navigator.clipboard.writeText(t); return true; } catch { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); const ok = document.execCommand('copy'); a.remove(); return ok; } };
+
+// ---------- colori dei tecnici ----------
+const PALETTE = ['#1c7ed6', '#e8590c', '#7048e8', '#d6336c', '#0c8599', '#f08c00', '#364fc7', '#a61e4d', '#c92a2a', '#5c940d', '#845ef7', '#e64980', '#868e96', '#099268'];
+const VERDE_BOSCO = '#228b22';
+let COL = {};
+function assegnaColori(tec) {
+  const hash = s => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
+  COL = {}; const usati = new Set();
+  for (const t of tec) if (t.username === 'foddi') { COL[t.username] = VERDE_BOSCO; usati.add(VERDE_BOSCO); }
+  for (const t of [...tec].sort((a, b) => a.username.localeCompare(b.username))) {
+    if (COL[t.username]) continue;
+    let i = hash(t.username) % PALETTE.length; while (usati.has(PALETTE[i]) && usati.size < PALETTE.length + 1) i = (i + 1) % PALETTE.length;
+    COL[t.username] = PALETTE[i]; usati.add(PALETTE[i]);
+  }
+}
+const colTec = u => COL[u] || '#868e96';
+function sfondoTrasf(t) {
+  const c = (t.tecnici || []).map(colTec); if (!c.length) return '';
+  if (c.length === 1) return `background:${c[0]}`;
+  const w = 12; return `background:repeating-linear-gradient(135deg,${c.map((x, i) => `${x} ${i * w}px ${(i + 1) * w}px`).join(',')})`;
+}
+
+// ---------- stato ----------
+const S = { tr: [], tec: [], mese: (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })(), tecSel: '', tab: 'rapporti', arch: '', archQ: '', pcDir: null };
+const nomeTec = u => (S.tec.find(t => t.username === u) || { name: u }).name;
+const nomeTrasf = t => t.senza_nome ? `Trasferta ${fData(t.inizio).slice(0, 5)}–${fData(t.fine).slice(0, 5)}` : t.nome;
+async function carica() {
+  const [a, b] = await Promise.all([aj('/api/trasferte?tutte=1'), aj('/api/tecnici')]);
+  S.tr = a.trasferte || []; S.tec = b.tecnici || []; assegnaColori(S.tec);
+}
+
+// ---------- modale ----------
+const modal = (html, wide) => { $('#mbox').className = 'mbox' + (wide ? ' wide' : ''); $('#mbox').innerHTML = html; $('#modal').hidden = false; };
+const chiudi = () => { $('#modal').hidden = true; $('#mbox').innerHTML = ''; };
+$('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') chiudi(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden) chiudi(); });
+
+// ---------- accesso ----------
+function schermataLogin(msg = '') {
+  $('#shell').hidden = true; $('#login').hidden = false;
+  $('#login').innerHTML = `<div class="lb"><img src="icon-192.png" alt=""><h2 style="text-align:center;margin:4px 0 16px;letter-spacing:.15em">NOVA GESTIONALE</h2>
+    <label class="f"><span>Indirizzo del server Nova</span><input type="text" id="l_url" value="${esc(url())}" placeholder="https://nova-gateway….workers.dev"></label>
+    <label class="f"><span>Utente</span><input type="text" id="l_user" value="${esc(g('lastuser'))}" autocomplete="username"></label>
+    <label class="f"><span>PIN</span><input type="password" id="l_pin" inputmode="numeric" autocomplete="current-password"></label>
+    ${msg ? `<div class="err">${esc(msg)}</div>` : ''}<button class="btn" style="width:100%" data-act="login">Entra</button></div>`;
+  $('#l_pin').addEventListener('keydown', e => { if (e.key === 'Enter') azioni.login(); });
+}
+async function login() {
+  let u = $('#l_url').value.trim().replace(/\/+$/, ''); if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
+  sv('url', u);
+  try {
+    const r = await fetch(u + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: $('#l_user').value.trim(), pin: $('#l_pin').value }) });
+    const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Errore ' + r.status);
+    if (j.user.role !== 'titolare' && !j.user.admin) throw new Error('Questo gestionale è riservato al titolare e agli amministratori.');
+    sv('key', j.token); sv('user', JSON.stringify(j.user)); sv('lastuser', $('#l_user').value.trim()); avvio();
+  } catch (e) { schermataLogin(e.message === 'Failed to fetch' ? 'Server non raggiungibile: controlla l\'indirizzo.' : e.message); }
+}
+async function avvio() {
+  if (!g('key')) return schermataLogin();
+  $('#login').hidden = true; $('#shell').hidden = false;
+  let u = {}; try { u = JSON.parse(g('user')); } catch {}
+  $('#who').textContent = u.name || u.username || '';
+  try { await carica(); } catch (e) { toast(e.message, 6000); }
+  route();
+}
+$('#logout').onclick = async () => { try { await api('/api/logout', { method: 'POST' }); } catch {} sv('key', ''); sv('user', ''); schermataLogin(); };
+
+// ---------- navigazione ----------
+const VOCI = [['cal', '📅', 'Calendario'], ['trasf', '🧳', 'Trasferte'], ['tec', '👷', 'Tecnici'], ['arch', '🗂', 'Archivio OneDrive'], ['imp', '⚙️', 'Impostazioni']];
+function route() {
+  const k = (location.hash.slice(2) || 'cal').split('/')[0], pag = VOCI.find(v => v[0] === k) ? k : 'cal';
+  $('#nav').innerHTML = VOCI.map(v => `<a class="${v[0] === pag ? 'on' : ''}" href="#/${v[0]}"><i>${v[1]}</i><span>${v[2]}</span></a>`).join('');
+  ({ cal: pCal, trasf: pTrasf, tec: pTec, arch: pArch, imp: pImp })[pag]().catch(e => { $('#view').innerHTML = `<div class="card err">${esc(e.message)}</div>`; });
+}
+window.addEventListener('hashchange', route);
+const intest = (titolo, extra = '') => { $('#top').innerHTML = `<h1>${titolo}</h1>${extra}`; };
+
+// ---------- calendario ----------
+async function pCal() {
+  const y = S.mese.getFullYear(), m = S.mese.getMonth();
+  intest(`${MESI[m]} ${y}`, `<button class="btn sec" data-act="cprev">◀</button><button class="btn sec" data-act="coggi">Oggi</button><button class="btn sec" data-act="cnext">▶</button><button class="btn" data-act="tnuova">+ Nuova trasferta</button>`);
+  const primo = new Date(y, m, 1), inizio = new Date(y, m, 1 - ((primo.getDay() + 6) % 7)), ultimoG = iso(new Date(y, m + 1, 0)), oggi = iso(new Date());
+  let h = '', d0 = inizio;
+  while (iso(d0) <= ultimoG) {
+    const giorni = [...Array(7)].map((_, i) => addD(iso(d0), i)), a = giorni[0], b = giorni[6];
+    const ts = S.tr.filter(t => t.inizio <= b && t.fine >= a).sort((p, q) => p.inizio < q.inizio ? -1 : p.inizio > q.inizio ? 1 : (q.fine > p.fine ? 1 : -1));
+    const lanes = []; let barre = '';
+    for (const t of ts) {
+      const c0 = Math.max(0, giorni.indexOf(t.inizio < a ? a : t.inizio)), c1 = giorni.indexOf(t.fine > b ? b : t.fine);
+      let l = lanes.findIndex(e => e < c0); if (l < 0) { l = lanes.length; lanes.push(-1); } lanes[l] = c1;
+      const tn = (t.tecnici || []).map(u => nomeTec(u).split(' ').pop()).join(', ');
+      barre += `<div class="bar ${t.tecnici.length ? '' : 'nu'}${t.inizio < a ? ' cs' : ''}${t.fine > b ? ' ce' : ''}" data-act="tapri" data-u="${esc(t.uid)}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${l + 1};${sfondoTrasf(t)}" title="${esc(nomeTrasf(t))} — ${esc(t.luogo || '')} — ${esc(tn || 'nessun tecnico')}">${t.cartella ? '' : '⚠ '}${esc(nomeTrasf(t))}${t.luogo ? ' · ' + esc(t.luogo) : ''}${tn ? ' · ' + esc(tn) : ''}</div>`;
+    }
+    h += `<div class="wk" style="min-height:${Math.max(104, 36 + lanes.length * 28)}px"><div class="bg">${giorni.map((x, i) => `<div class="${pD(x).getMonth() !== m ? 'out' : ''} ${i > 4 ? 'we' : ''} ${x === oggi ? 'oggi' : ''}" data-act="tgiorno" data-d="${x}"><b>${pD(x).getDate()}</b></div>`).join('')}</div><div class="ov">${barre}</div></div>`;
+    d0 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 7);
+  }
+  const senzaCart = S.tr.filter(t => !t.cartella).length;
+  $('#view').innerHTML = `<div class="leg">${S.tec.map(t => `<span><i class="dot" style="background:${colTec(t.username)}"></i>${esc(t.name)}</span>`).join('') || '<span class="mut">Nessun tecnico: aggiungili dalla pagina Tecnici.</span>'}<span><i class="dot" style="background:repeating-linear-gradient(45deg,#8a949c,#8a949c 3px,#aab3ba 3px,#aab3ba 6px)"></i>senza tecnico</span><span class="mut">⚠ cartella non associata${senzaCart ? ` (${senzaCart})` : ''}</span></div>
+    <div class="cal"><div class="dow">${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map(x => `<div>${x}</div>`).join('')}</div>${h}</div>`;
+}
+
+// ---------- trasferta (crea / modifica) ----------
+function bozzaDa(t, d) { return t ? { uid: t.uid, nome: t.senza_nome ? '' : t.nome, inizio: t.inizio, fine: t.fine, luogo: t.luogo || '', tecnici: [...t.tecnici], cartella: t.cartella || '', cartMod: false, mode: t.cartella ? 'resta' : 'dopo' }
+  : { uid: '', nome: '', inizio: d, fine: d, luogo: '', tecnici: [], cartella: '', cartMod: false, mode: 'dopo' }; }
+function formTrasf(b) {
+  const nuova = !b.uid;
+  modal(`<h2>${nuova ? 'Nuova trasferta' : 'Trasferta'}</h2>
+    <div class="grid2"><label class="f"><span>Dal</span><input type="date" id="t_i" value="${b.inizio}"></label><label class="f"><span>Al</span><input type="date" id="t_f" value="${b.fine}"></label></div>
+    <div class="grid2"><label class="f"><span>Luogo</span><input type="text" id="t_l" value="${esc(b.luogo)}" placeholder="es. Lione"></label><label class="f"><span>Nome (facoltativo)</span><input type="text" id="t_n" value="${esc(b.nome)}" placeholder="es. Fosber Francia"></label></div>
+    <label class="f"><span>Tecnici assegnati</span></label>
+    <div class="chips" style="margin:-6px 0 14px">${S.tec.map(t => `<span class="chip${b.tecnici.includes(t.username) ? ' on' : ''}" style="--c:${colTec(t.username)}" data-act="ttog" data-u="${esc(t.username)}">${esc(t.name)}</span>`).join('') || '<span class="mut">Nessun tecnico</span>'}</div>
+    <label class="f"><span>Cartella su OneDrive</span></label>
+    <div style="margin:-6px 0 4px">
+      ${!nuova && b.cartella ? `<label class="row"><input type="radio" name="cm" value="resta" ${b.mode === 'resta' ? 'checked' : ''}> Resta: <code>${esc(b.cartella)}</code></label>` : ''}
+      <label class="row"><input type="radio" name="cm" value="dopo" ${b.mode === 'dopo' ? 'checked' : ''}> Da associare dopo</label>
+      <label class="row"><input type="radio" name="cm" value="auto" ${b.mode === 'auto' ? 'checked' : ''}> Crea automatica: Trasferte / anno / mese / nome</label>
+      <label class="row"><input type="radio" name="cm" value="scelta" ${b.mode === 'scelta' ? 'checked' : ''}> Scegli su OneDrive ${b.mode === 'scelta' && b.cartella ? `<code>${esc(b.cartella)}</code>` : ''} <button class="btn sec sm" data-act="tpick">Sfoglia…</button></label>
+    </div>
+    <div class="mfoot">${nuova ? '' : '<button class="btn red" data-act="tdel">Elimina</button>'}<span class="sp"></span><button class="btn sec" data-act="chiudi">Annulla</button><button class="btn" data-act="tsalva">${nuova ? 'Crea trasferta' : 'Salva'}</button></div>`);
+  window.BOZ = b;
+}
+function leggiForm() {
+  const b = window.BOZ; b.inizio = $('#t_i').value; b.fine = $('#t_f').value; b.luogo = $('#t_l').value.trim(); b.nome = $('#t_n').value.trim();
+  const r = document.querySelector('input[name=cm]:checked'); if (r) b.mode = r.value; return b;
+}
+async function salvaTrasf() {
+  const b = leggiForm();
+  if (!b.inizio || !b.fine || b.fine < b.inizio) return toast('Controlla le date.');
+  const body = { uid: b.uid, nome: b.nome, inizio: b.inizio, fine: b.fine, luogo: b.luogo, tecnici: b.tecnici };
+  if (b.mode === 'auto') body.cartella = 'auto'; else if (b.mode === 'dopo') body.cartella = b.uid && b.cartella ? undefined : ''; else if (b.mode === 'scelta') { if (!b.cartella) return toast('Scegli la cartella.'); body.cartella = b.cartella; }
+  if (b.mode === 'dopo' && b.uid && b.cartella) body.cartella = '';   // tolgo l'associazione solo se l'hai chiesto
+  try { await aj('/api/assegna', { json: body }); chiudi(); await carica(); route(); toast('Trasferta salvata: i tecnici sono già aggiornati.'); } catch (e) { toast(e.message, 5000); }
+}
+
+// ---------- selettore cartelle OneDrive ----------
+async function sceglieCartella({ base = '', titolo = 'Scegli la cartella', minDepth = 1, daDove, ritorna }) {
+  let p = base || (daDove || '');
+  const mostra = async () => {
+    let items = [], err = '';
+    try { items = (await aj('/api/list?path=' + encodeURIComponent(p))).items.filter(i => i.dir); } catch (e) { if (p !== base) { p = base; return mostra(); } err = e.message; }
+    const parti = p.split('/').filter(Boolean), bparti = base.split('/').filter(Boolean);
+    modal(`<h2>${esc(titolo)}</h2><div class="crumb">${bparti.length ? '' : '<a data-pk="">OneDrive</a>'}${parti.map((s, i) => (i >= bparti.length - 1 ? `${i || !bparti.length ? '<span class="mut">/</span>' : ''}<a data-pk="${esc(parti.slice(0, i + 1).join('/'))}">${esc(s)}</a>` : '')).join('')}</div>
+      ${err ? `<div class="err">${esc(err)}</div>` : ''}<div class="fl" style="max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:8px">${items.map(i => `<a class="it" data-pk="${esc((p ? p + '/' : '') + i.name)}">📁 ${esc(i.name)}</a>`).join('') || '<div class="mut" style="padding:14px">Nessuna sottocartella.</div>'}</div>
+      <div class="mfoot"><button class="btn sec" data-pknew>+ Nuova cartella</button><span class="sp"></span><button class="btn sec" data-pkno>Annulla</button><button class="btn" data-pkok ${parti.length < minDepth ? 'disabled' : ''}>Scegli questa: ${esc(parti.slice(-1)[0] || '…')}</button></div>`);
+    $('#mbox').querySelectorAll('[data-pk]').forEach(a => a.onclick = () => { p = a.dataset.pk; mostra(); });
+    $('#mbox').querySelector('[data-pkno]').onclick = () => ritorna(null);
+    $('#mbox').querySelector('[data-pkok]').onclick = () => ritorna(p);
+    $('#mbox').querySelector('[data-pknew]').onclick = async () => {
+      const n = prompt('Nome della nuova cartella:'); if (!n || !n.trim() || !parti.length) return toast(parti.length ? '' : 'Entra prima in una cartella.');
+      try { await api('/api/mkdir?path=' + encodeURIComponent(p + '/' + n.trim()), { method: 'POST' }); p = p + '/' + n.trim(); mostra(); } catch (e) { toast(e.message, 5000); }
+    };
+  };
+  mostra();
+}
+
+// ---------- pagina trasferte ----------
+async function pTrasf() {
+  intest('Trasferte', '<button class="btn" data-act="tnuova">+ Nuova trasferta</button>');
+  const l = [...S.tr].sort((a, b) => a.inizio < b.inizio ? 1 : -1);
+  $('#view').innerHTML = `<div class="card"><table><tr><th>Periodo</th><th>Trasferta</th><th>Luogo</th><th>Tecnici</th><th>Cartella</th></tr>
+    ${l.map(t => `<tr class="cl" data-act="tapri" data-u="${esc(t.uid)}"><td>${fData(t.inizio)} → ${fData(t.fine)}</td><td><b>${esc(nomeTrasf(t))}</b></td><td>${esc(t.luogo || '')}</td>
+      <td>${t.tecnici.map(u => `<span class="pill" style="background:${colTec(u)};color:#fff">${esc(nomeTec(u))}</span>`).join(' ') || '<span class="mut">—</span>'}</td>
+      <td>${t.cartella ? `<span class="small">${esc(t.cartella.replace(/^Trasferte\//, ''))}</span>` : '<span class="pill w">⚠ non associata</span>'}</td></tr>`).join('') || '<tr><td colspan=5 class="mut">Nessuna trasferta.</td></tr>'}</table></div>`;
+}
+
+// ---------- file: apri / scarica / copie ----------
+const blobDi = async p => (await api('/api/file?path=' + encodeURIComponent(p), { timeout: 120000 })).blob();
+async function apriFile(p, n) { const b = await blobDi(p); const t = /\.pdf$/i.test(n) ? 'application/pdf' : b.type; window.open(URL.createObjectURL(new Blob([b], { type: t })), '_blank'); }
+async function scaricaFile(p, n) { const b = await blobDi(p), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = n; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+async function copiaOD(p) { const r = await aj('/api/copia', { json: { path: p } }); toast('Copia su OneDrive: ' + r.saved, 5000); }
+// cartella del PC (File System Access API: Chrome / Edge)
+const idb = () => new Promise((ok, ko) => { const r = indexedDB.open('nova-gest', 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => ok(r.result); r.onerror = ko; });
+const idbGet = async k => { const d = await idb(); return new Promise(ok => { const q = d.transaction('k').objectStore('k').get(k); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); }); };
+const idbSet = async (k, v) => { const d = await idb(); return new Promise(ok => { const t = d.transaction('k', 'readwrite'); v ? t.objectStore('k').put(v, k) : t.objectStore('k').delete(k); t.oncomplete = ok; }); };
+async function copiaPC(p, n) {
+  const dir = await idbGet('dir');
+  if (!dir) { toast('Cartella del PC non impostata: la scegli in Impostazioni. Scarico il file normalmente.', 5000); return scaricaFile(p, n); }
+  if ((await dir.queryPermission({ mode: 'readwrite' })) !== 'granted' && (await dir.requestPermission({ mode: 'readwrite' })) !== 'granted') return toast('Permesso negato sulla cartella del PC.');
+  const b = await blobDi(p); let nome = n, i = 1;
+  for (;;) { try { await dir.getFileHandle(nome); const m = /^(.*?)(\.[^.]+)?$/.exec(n); nome = `${m[1]} (${++i})${m[2] || ''}`; } catch { break; } }
+  const w = await (await dir.getFileHandle(nome, { create: true })).createWritable(); await w.write(b); await w.close();
+  toast(`Copia sul PC: ${dir.name}/${nome}`, 5000);
+}
+const bottoniFile = (p, n) => `<button class="btn sec sm" data-act="fapri" data-p="${esc(p)}" data-n="${esc(n)}">Apri</button> <button class="btn sec sm" data-act="fscarica" data-p="${esc(p)}" data-n="${esc(n)}">Scarica</button> <button class="btn sm" data-act="fcod" data-p="${esc(p)}" title="Copia nella cartella OneDrive impostata">⧉ OneDrive</button> <button class="btn sm" data-act="fcpc" data-p="${esc(p)}" data-n="${esc(n)}" title="Copia nella cartella del PC impostata">⧉ PC</button>`;
+
+// ---------- tecnici ----------
+async function pTec() {
+  intest('Tecnici', '<button class="btn" data-act="tecnuovo">+ Nuovo tecnico</button>');
+  if (!S.tecSel && S.tec.length) S.tecSel = S.tec[0].username;
+  const t = S.tec.find(x => x.username === S.tecSel);
+  $('#view').innerHTML = `<div class="split"><div class="card lst" style="padding:0">${S.tec.map(x => `<a class="${x.username === S.tecSel ? 'on' : ''}" data-act="tecsel" data-u="${esc(x.username)}"><i class="dot" style="background:${colTec(x.username)}"></i><span style="flex:1">${esc(x.name)}</span>${x.notifiche ? '' : '<span class="pill w" title="Nessun telefono con notifiche attive">🔕</span>'}</a>`).join('') || '<div class="mut" style="padding:14px">Nessun tecnico. Usa “+ Nuovo tecnico”.</div>'}</div>
+    <div id="scheda">${t ? '' : ''}</div></div>`;
+  if (t) await scheda(t);
+}
+async function scheda(t) {
+  const el = $('#scheda');
+  el.innerHTML = `<div class="card"><div class="row"><i class="dot" style="background:${colTec(t.username)};width:22px;height:22px"></i><div class="sp"><h3 style="margin:0">${esc(t.name)}</h3><span class="mut small">utente <b>${esc(t.username)}</b> · ${t.notifiche ? `🔔 ${t.notifiche} telefon${t.notifiche > 1 ? 'i' : 'o'} con notifiche` : '🔕 notifiche non attive'}${t.admin ? ' · amministratore' : ''}</span></div>
+    <button class="btn sec sm" data-act="tecpin" data-u="${esc(t.username)}">Nuovo PIN</button>${t.admin ? '' : `<button class="btn sec sm" data-act="tecrim" data-u="${esc(t.username)}">Rimuovi</button>`}</div></div>
+    <div class="tabs">${[['rapporti', 'Rapporti mensili'], ['generale', 'Report generale'], ['saldi', 'Ferie e permessi'], ['trasf', 'Trasferte']].map(([k, n]) => `<a class="${S.tab === k ? 'on' : ''}" data-act="tab" data-k="${k}">${n}</a>`).join('')}</div><div id="tabc"><div class="mut">Carico…</div></div>`;
+  const c = $('#tabc');
+  if (S.tab === 'trasf') {
+    const l = S.tr.filter(x => x.tecnici.includes(t.username)).sort((a, b) => a.inizio < b.inizio ? 1 : -1);
+    c.innerHTML = `<div class="card"><table><tr><th>Periodo</th><th>Trasferta</th><th>Luogo</th><th></th></tr>${l.map(x => `<tr><td>${fData(x.inizio)} → ${fData(x.fine)}</td><td>${esc(nomeTrasf(x))}</td><td>${esc(x.luogo || '')}</td><td>${x.cartella ? `<button class="btn sec sm" data-act="vaicart" data-p="${esc(x.cartella)}">Apri cartella</button>` : '<span class="pill w">⚠ non associata</span>'}</td></tr>`).join('') || '<tr><td colspan=4 class="mut">Nessuna trasferta assegnata.</td></tr>'}</table></div>`;
+    return;
+  }
+  const dati = await rapportiTec(t);
+  if (dati.err && S.tab === 'saldi') dati.mesi = [], dati.err = '';
+  if (dati.err) { c.innerHTML = `<div class="card err">${esc(dati.err)}</div>`; return; }
+  if (S.tab === 'rapporti') {
+    c.innerHTML = dati.mesi.length ? dati.mesi.map(m => `<div class="card"><div class="row"><h3 style="margin:0" class="sp">${MESI[+m.k.slice(5) - 1]} ${m.k.slice(0, 4)} ${m.pdf ? '<span class="pill g">inviato</span>' : '<span class="pill w">in compilazione</span>'}</h3>${m.pdf ? bottoniFile(dati.dir + '/' + m.pdf.name, m.pdf.name) : ''}</div>
+      ${m.sum ? `<div class="kpi" style="margin:12px 0 0"><div><b>${fh(m.sum.tot / 8)}</b><span>giornate (${fh(m.sum.tot)} h)</span></div><div><b>${fh(m.sum.lav / 8)}</b><span>lavoro + viaggio</span></div>${Object.entries(m.sum.luoghi).map(([l, h]) => `<div><b>${fh(h / 8)}</b><span>${esc(l)}</span></div>`).join('')}</div>` : '<div class="mut small">Dati non disponibili.</div>'}</div>`).join('') : '<div class="card mut">Nessun rapporto presente per questo tecnico.</div>';
+    return;
+  }
+  if (S.tab === 'saldi') {
+    let sa = {}; try { sa = (await aj('/api/saldi')).saldi[t.username] || null; } catch (e) { c.innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
+    const oggiM = iso(new Date()).slice(0, 7), dal = sa ? sa.dal : oggiM;
+    const inv = dati.mesi.filter(m => m.pdf && m.sum && m.k >= dal).sort((a, b) => a.k < b.k ? -1 : 1), att = dati.mesi.filter(m => !m.pdf && m.sum && m.k >= dal);
+    const usa = (m, v) => (m.sum.altre[v] || 0), uF = inv.reduce((a, m) => a + usa(m, 'Ferie'), 0), uP = inv.reduce((a, m) => a + usa(m, 'Hr di permesso'), 0);
+    const aF = att.reduce((a, m) => a + usa(m, 'Ferie'), 0), aP = att.reduce((a, m) => a + usa(m, 'Hr di permesso'), 0);
+    const kp = (tit, ini, us, att0) => { const res = ini - us; return `<div class="card" style="flex:1;margin:0"><h3>${tit}</h3><div class="kpi" style="margin:0"><div><b style="color:${res < 0 ? 'var(--rosso)' : 'var(--vd)'}">${fh(res)} h</b><span>residuo attuale · ${fh(res / 8)} gg</span></div><div><b>${fh(ini)} h</b><span>di partenza</span></div><div><b>${fh(us)} h</b><span>già scalate</span></div></div>${att0 ? `<p class="mut small" style="margin:8px 0 0">In compilazione (non ancora scalate): ${fh(att0)} h</p>` : ''}</div>`; };
+    c.innerHTML = `${sa ? `<div class="row" style="align-items:stretch;gap:16px;margin-bottom:16px">${kp('🏖 Ferie', sa.ferie, uF, aF)}${kp('⏱ Permessi (Hr di permesso)', sa.permessi, uP, aP)}</div>
+      <div class="card"><h3>Come sono state scalate</h3><table><tr><th>Mese</th><th>Ferie (h)</th><th>Permessi (h)</th></tr>${inv.map(m => `<tr><td>${MESI[+m.k.slice(5) - 1]} ${m.k.slice(0, 4)}</td><td>${fh(usa(m, 'Ferie'))}</td><td>${fh(usa(m, 'Hr di permesso'))}</td></tr>`).join('') || '<tr><td colspan=3 class="mut">Nessun rapporto inviato dal mese di partenza.</td></tr>'}</table></div>` : '<div class="warnbox">Saldi non ancora impostati per questo tecnico.</div>'}
+      <div class="card"><h3>${sa ? 'Aggiorna i saldi' : 'Imposta i saldi'}</h3><p class="mut small">Scrivi le ore residue a inizio del mese indicato: da quel mese in poi le ferie e i permessi segnalati nei rapporti <b>inviati</b> vengono scalati da soli. Per correggere il saldo (es. nuovo anno) inserisci i nuovi valori e il mese da cui valgono.</p>
+        <div class="grid2" style="grid-template-columns:1fr 1fr 1fr"><label class="f"><span>Ferie residue (ore)</span><input type="text" id="s_f" inputmode="decimal" value="${sa ? fh(sa.ferie) : ''}" placeholder="es. 120"></label><label class="f"><span>Permessi residui (ore)</span><input type="text" id="s_p" inputmode="decimal" value="${sa ? fh(sa.permessi) : ''}" placeholder="es. 40"></label>
+        <label class="f"><span>Valgono dal mese</span><input type="month" id="s_d" value="${dal}" style="width:100%"></label></div>
+        <button class="btn" data-act="salvasaldi" data-u="${esc(t.username)}">Salva i saldi</button> <span class="mut small">1 giornata = 8 ore</span></div>`;
+    return;
+  }
+  // generale
+  const anni = [...new Set(dati.mesi.filter(m => m.pdf && m.sum).map(m => m.k.slice(0, 4)))].sort().reverse(), anno = S.anno && anni.includes(S.anno) ? S.anno : '';
+  const ms = dati.mesi.filter(m => m.pdf && m.sum && (!anno || m.k.startsWith(anno)));
+  const lu = {}, altre = {}; let tot = 0;
+  for (const m of ms) { for (const [l, v] of Object.entries(m.sum.luoghiV)) { lu[l] = lu[l] || { lavoro: 0, viaggio: 0 }; lu[l].lavoro += v.lavoro; lu[l].viaggio += v.viaggio; } for (const [v, h] of Object.entries(m.sum.altre)) altre[v] = (altre[v] || 0) + h; tot += m.sum.tot; }
+  const ordine = ['Ufficio', 'Trasferta Italia', 'Trasferta EU', 'Trasferta Extra EU'], chiavi = [...ordine.filter(k => lu[k]), ...Object.keys(lu).filter(k => !ordine.includes(k))];
+  const max = Math.max(1, ...chiavi.map(k => (lu[k].lavoro + lu[k].viaggio) / 8));
+  const lavTot = chiavi.reduce((a, k) => a + lu[k].lavoro + lu[k].viaggio, 0);
+  c.innerHTML = `<div class="card"><div class="row"><h3 class="sp" style="margin:0">Report generale — ${esc(t.name)}</h3><select data-act="anno" style="width:auto"><option value="">Tutti gli anni</option>${anni.map(a => `<option${a === anno ? ' selected' : ''}>${a}</option>`).join('')}</select></div>
+    <p class="mut small">Somma dei rapporti mensili inviati su OneDrive (${ms.length} mes${ms.length === 1 ? 'e' : 'i'}). Giornata = 8 ore.${dati.mesi.some(m => !m.pdf) ? ' I mesi ancora in compilazione non sono inclusi.' : ''}</p>
+    <div class="kpi"><div><b>${fh(lavTot / 8)}</b><span>giornate di lavoro</span></div><div><b>${fh(tot / 8)}</b><span>giornate totali</span></div></div>
+    <table><tr><th>Destinazione</th><th>Lavoro (gg)</th><th>Viaggio (gg)</th><th>Totale (gg)</th></tr>${chiavi.map(k => `<tr><td><b>${esc(k)}</b></td><td>${fh(lu[k].lavoro / 8)}</td><td>${fh(lu[k].viaggio / 8)}</td><td><b>${fh((lu[k].lavoro + lu[k].viaggio) / 8)}</b></td></tr>`).join('') || '<tr><td colspan=4 class="mut">Nessun dato.</td></tr>'}</table>
+    <div class="bars" style="margin-top:14px">${chiavi.map(k => `<div class="r"><span>${esc(k)}</span><i style="width:${Math.round((lu[k].lavoro + lu[k].viaggio) / 8 / max * 340)}px"></i><b>${fh((lu[k].lavoro + lu[k].viaggio) / 8)} gg</b></div>`).join('')}</div>
+    ${Object.keys(altre).length ? `<h3 style="margin-top:18px">Assenze</h3><table>${Object.entries(altre).map(([v, h]) => `<tr><td>${esc(v)}</td><td>${fh(h)} h · ${fh(h / 8)} gg</td></tr>`).join('')}</table>` : ''}</div>`;
+}
+const CACHE_RAPP = {};
+async function rapportiTec(t) {
+  const dir = t.cartella + '/Ore mensili';
+  if (CACHE_RAPP[t.username] && Date.now() - CACHE_RAPP[t.username].ts < 60000) return CACHE_RAPP[t.username].v;
+  let items; try { items = (await aj('/api/list?path=' + encodeURIComponent(dir))).items; } catch (e) { return { err: /inesistente|404/.test(e.message) ? 'Nessun rapporto: il tecnico non ha ancora inviato nulla.' : e.message }; }
+  const MI = MESI.map(x => x.toLowerCase()), pdf = {}, js = new Set();
+  for (const i of items) { if (i.dir) continue; const m = /^Ore_.*_([A-Za-zàèéìòù]+)_(\d{4})\.pdf$/i.exec(i.name); if (m) { const k = MI.indexOf(m[1].toLowerCase()); if (k >= 0) { const key = m[2] + '-' + pad(k + 1); if (!pdf[key] || i.mtime > pdf[key].mtime) pdf[key] = i; } continue; } const d = /^Ore_(\d{4}-\d{2})\.json$/.exec(i.name); if (d) js.add(d[1]); }
+  const chiavi = [...new Set([...Object.keys(pdf), ...js])].sort().reverse();
+  const mesi = await Promise.all(chiavi.map(async k => {
+    let sum = null;
+    if (js.has(k)) try {
+      const d = await (await api('/api/file?path=' + encodeURIComponent(dir + '/Ore_' + k + '.json'))).json();
+      sum = { tot: 0, lav: 0, luoghi: {}, luoghiV: {}, altre: {} };
+      for (const r of d.righe || []) {
+        const h = Number(r.ore); if (!(h > 0)) continue; let v = r.voce, l = r.luogo || ''; if (v === 'Ufficio') { v = 'Lavoro'; l = 'Ufficio'; }
+        sum.tot += h;
+        if ((v === 'Lavoro' || v === 'Viaggio') && l) { sum.lav += h; sum.luoghi[l] = (sum.luoghi[l] || 0) + h; sum.luoghiV[l] = sum.luoghiV[l] || { lavoro: 0, viaggio: 0 }; sum.luoghiV[l][v === 'Lavoro' ? 'lavoro' : 'viaggio'] += h; }
+        else if (v !== 'Lavoro' && v !== 'Viaggio') sum.altre[v] = (sum.altre[v] || 0) + h;
+      }
+    } catch {}
+    return { k, pdf: pdf[k] || null, sum };
+  }));
+  const v = { dir, mesi }; CACHE_RAPP[t.username] = { ts: Date.now(), v }; return v;
+}
+
+// ---------- archivio ----------
+async function pArch() {
+  intest('Archivio OneDrive', `<input type="text" id="aq" placeholder="Cerca file…" value="${esc(S.archQ)}" style="width:240px"><button class="btn sec" data-act="acerca">Cerca</button>`);
+  const p = S.arch; let items = [], err = '';
+  try { items = S.archQ ? (await aj('/api/search?path=' + encodeURIComponent(p) + '&q=' + encodeURIComponent(S.archQ))).items : (await aj('/api/list?path=' + encodeURIComponent(p))).items; } catch (e) { err = e.message; }
+  const parti = p.split('/').filter(Boolean);
+  $('#view').innerHTML = `<div class="card"><div class="crumb"><a data-act="agoto" data-p="">OneDrive</a>${parti.map((s, i) => `<span class="mut">/</span><a data-act="agoto" data-p="${esc(parti.slice(0, i + 1).join('/'))}">${esc(s)}</a>`).join('')}
+    <span class="sp"></span>${parti.length ? '<button class="btn sec sm" data-act="anew">+ Cartella</button> <label class="btn sec sm" style="margin:0">⬆ Carica<input type="file" id="aup" multiple hidden></label>' : ''}</div>
+    ${S.archQ ? `<div class="warnbox">Risultati per “${esc(S.archQ)}” <a data-act="acerca0" style="cursor:pointer;color:var(--acc)">— chiudi ricerca</a></div>` : ''}${err ? `<div class="err">${esc(err)}</div>` : ''}
+    <table>${items.map(i => { const pp = i.path || ((p ? p + '/' : '') + i.name); return `<tr><td>${i.dir ? `<a class="cl" style="cursor:pointer" data-act="agoto" data-p="${esc(pp)}">📁 <b>${esc(i.name)}</b></a>` : '📄 ' + esc(i.name)}</td><td class="mut small">${i.dir ? '' : dimen(i.size)}</td><td class="mut small">${i.mtime ? new Date(i.mtime * 1000).toLocaleDateString('it-IT') : ''}</td><td style="text-align:right">${i.dir ? '' : bottoniFile(pp, i.name)}</td></tr>`; }).join('') || '<tr><td class="mut">Cartella vuota.</td></tr>'}</table></div>`;
+  const up = $('#aup'); if (up) up.onchange = async () => { for (const f of up.files) { try { await api('/api/upload?path=' + encodeURIComponent(p) + '&name=' + encodeURIComponent(f.name), { method: 'POST', body: f, headers: { 'Content-Type': 'application/octet-stream' }, timeout: 120000 }); toast('Caricato ' + f.name); } catch (e) { toast(e.message, 5000); } } pArch(); };
+  const q = $('#aq'); if (q) q.addEventListener('keydown', e => { if (e.key === 'Enter') azioni.acerca(); });
+}
+
+// ---------- impostazioni ----------
+async function pImp() {
+  intest('Impostazioni');
+  let c = {}, ping = {}; try { c = await aj('/api/config'); } catch {} try { ping = await aj('/api/ping'); } catch {}
+  const dir = await idbGet('dir').catch(() => null);
+  $('#view').innerHTML = `<div class="card"><h3>📁 Copie dei rapporti</h3><p class="mut small">I tasti “⧉ OneDrive” e “⧉ PC” nelle schede dei tecnici e nell'archivio copiano il file qui.</p>
+    <div class="row" style="margin-bottom:10px"><div class="sp"><b>Cartella OneDrive:</b> ${c.copia_dest ? `<code>${esc(c.copia_dest)}</code>` : '<span class="pill w">non impostata</span>'}</div><button class="btn sec sm" data-act="idest">Scegli…</button>${c.copia_dest ? '<button class="btn sec sm" data-act="idestx">Togli</button>' : ''}</div>
+    <div class="row"><div class="sp"><b>Cartella del PC:</b> ${dir ? `<code>${esc(dir.name)}</code>` : '<span class="pill w">non impostata</span>'} ${window.showDirectoryPicker ? '' : '<span class="mut small">(serve Chrome o Edge)</span>'}</div><button class="btn sec sm" data-act="ipc" ${window.showDirectoryPicker ? '' : 'disabled'}>Scegli…</button>${dir ? '<button class="btn sec sm" data-act="ipcx">Togli</button>' : ''}</div></div>
+    <div class="card"><h3>📱 App tecnici</h3><p class="mut small">Indirizzo dell'app dei tecnici, scritto nel file di accesso che consegni a ogni nuovo tecnico.</p><div class="row"><input type="text" id="i_lat" value="${esc(c.url_app_tecnici || '')}" placeholder="https://francescooddi.github.io/nova-tecnico/"><button class="btn" data-act="ilat">Salva</button></div></div>
+    <div class="card"><h3>🔌 Connessione</h3><div class="small">Server: <code>${esc(url())}</code> · versione Worker ${esc(ping.v ?? '?')}</div><div style="margin-top:8px"><button class="btn sec sm" data-act="itest">Prova le notifiche sul mio telefono</button></div></div>
+    <div class="card"><h3>🛠 Sistema e modifiche</h3><p class="mut small">Il resoconto completo di come funziona il sistema, da dare a Claude per chiedere modifiche alle app.</p><button class="btn" data-act="sismod">✏️ Modifica…</button> <button class="btn sec" data-act="sisvedi">Leggi il resoconto</button></div>`;
+}
+function popupSistema() {
+  modal(`<h2>✏️ Chiedere una modifica al sistema</h2>
+    <p>Per modificare le app serve Claude, l'assistente che le ha costruite. Il resoconto del sistema lo prepara questo gestionale; la richiesta la scrivi tu a Claude.</p>
+    <ol style="line-height:1.9"><li><b>Copia il resoconto</b> (si salva negli appunti): <button class="btn" data-act="siscopia">1 · Copia il resoconto</button> <span id="sisok" class="pill g" hidden>✓ copiato</span></li>
+    <li><b>Apri Claude</b>: <a class="btn sec" href="https://claude.ai/new" target="_blank" rel="noopener">2 · Apri Claude ↗</a> <span class="mut small">(oppure l'app Claude già aperta)</span></li>
+    <li>Nella nuova chat <b>incolla</b> (Ctrl+V), poi <b>scrivi cosa vuoi cambiare</b> (es. “aggiungi la voce Corso di formazione alle ore”).</li>
+    <li>Se serve, <b>allega i file</b> delle app interessate (zip o worker.js). Claude ti ridarà i file aggiornati: li ricarichi su GitHub (app) o li incolli su Cloudflare (Worker).</li></ol>
+    <div class="mfoot"><button class="btn sec" data-act="sisscarica">Scarica il resoconto (.md)</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Chiudi</button></div>`);
+}
+
+// ---------- azioni ----------
+const azioni = {
+  login, chiudi,
+  cprev() { S.mese = new Date(S.mese.getFullYear(), S.mese.getMonth() - 1, 1); return pCal(); },
+  cnext() { S.mese = new Date(S.mese.getFullYear(), S.mese.getMonth() + 1, 1); return pCal(); },
+  coggi() { const d = new Date(); S.mese = new Date(d.getFullYear(), d.getMonth(), 1); return pCal(); },
+  tnuova() { formTrasf(bozzaDa(null, iso(new Date()))); },
+  tgiorno(el) { formTrasf(bozzaDa(null, el.dataset.d)); },
+  tapri(el) { const t = S.tr.find(x => x.uid === el.dataset.u); if (t) formTrasf(bozzaDa(t)); },
+  ttog(el) { const b = leggiForm(), u = el.dataset.u; b.tecnici = b.tecnici.includes(u) ? b.tecnici.filter(x => x !== u) : [...b.tecnici, u]; formTrasf(b); },
+  tpick() {
+    const b = leggiForm();
+    sceglieCartella({ base: 'Trasferte', titolo: 'Cartella della trasferta su OneDrive', minDepth: 2, daDove: 'Trasferte/' + pD(b.fine).getFullYear(), ritorna: p => { if (p) { b.cartella = p; b.mode = 'scelta'; } formTrasf(b); } });
+  },
+  tsalva: salvaTrasf,
+  async tdel() { const b = leggiForm(); if (!confirm('Eliminare la trasferta? Sparisce dalle app; la cartella e i file su OneDrive restano.')) return; try { await aj('/api/trasferte/remove', { json: { uid: b.uid } }); chiudi(); await carica(); route(); toast('Trasferta eliminata.'); } catch (e) { toast(e.message, 5000); } },
+  tecsel(el) { S.tecSel = el.dataset.u; S.tab = 'rapporti'; return pTec(); },
+  tab(el) { S.tab = el.dataset.k; return scheda(S.tec.find(x => x.username === S.tecSel)); },
+  anno(el) { S.anno = el.value; return scheda(S.tec.find(x => x.username === S.tecSel)); },
+  async salvasaldi(el) {
+    try { await aj('/api/saldi', { json: { username: el.dataset.u, ferie: $('#s_f').value.trim() || '0', permessi: $('#s_p').value.trim() || '0', dal: $('#s_d').value } }); toast('Saldi salvati.'); await scheda(S.tec.find(x => x.username === S.tecSel)); } catch (e) { toast(e.message, 5000); }
+  },
+  vaicart(el) { S.arch = el.dataset.p; S.archQ = ''; location.hash = '#/arch'; },
+  tecnuovo() { modal(`<h2>Nuovo tecnico</h2><label class="f"><span>Nome e cognome</span><input type="text" id="n_nome" placeholder="es. Mario Rossi" autofocus></label><p class="mut small">Utente e PIN vengono creati da soli. Il PIN lo vedi una volta sola: consegnalo al tecnico.</p><div class="mfoot"><button class="btn sec" data-act="chiudi">Annulla</button><button class="btn" data-act="tecok">Crea tecnico</button></div>`); $('#n_nome').addEventListener('keydown', e => { if (e.key === 'Enter') azioni.tecok(); }); },
+  async tecok() { const n = $('#n_nome').value.trim(); if (!/\s/.test(n)) return toast('Scrivi nome e cognome.'); try { const r = await aj('/api/tecnici/add', { json: { nome: n } }); S.tecSel = r.username; await carica(); mostraAccesso(r); route(); } catch (e) { toast(e.message, 5000); } },
+  async tecpin(el) { if (!confirm('Generare un nuovo PIN? Quello vecchio smette di funzionare.')) return; try { mostraAccesso(await aj('/api/tecnici/pin', { json: { username: el.dataset.u } })); } catch (e) { toast(e.message, 5000); } },
+  async tecrim(el) { const n = nomeTec(el.dataset.u); if (!confirm(`Rimuovere ${n}? Non potrà più entrare; i suoi file su OneDrive restano.`)) return; try { await aj('/api/tecnici/remove', { json: { username: el.dataset.u } }); S.tecSel = ''; await carica(); route(); toast(n + ' rimosso.'); } catch (e) { toast(e.message, 5000); } },
+  async copiacred(el) { toast(await copiaTesto(window.CRED) ? 'Copiato negli appunti.' : 'Copia non riuscita: seleziona il testo.'); },
+  agoto(el) { S.arch = el.dataset.p; S.archQ = ''; return pArch(); },
+  acerca() { S.archQ = ($('#aq').value || '').trim(); return pArch(); },
+  acerca0() { S.archQ = ''; return pArch(); },
+  async anew() { const n = prompt('Nome della nuova cartella:'); if (!n) return; try { await api('/api/mkdir?path=' + encodeURIComponent(S.arch + '/' + n.trim()), { method: 'POST' }); pArch(); } catch (e) { toast(e.message, 5000); } },
+  fapri: el => apriFile(el.dataset.p, el.dataset.n).catch(e => toast(e.message, 5000)),
+  fscarica: el => scaricaFile(el.dataset.p, el.dataset.n).catch(e => toast(e.message, 5000)),
+  fcod: el => copiaOD(el.dataset.p).catch(e => toast(e.message, 6000)),
+  fcpc: el => copiaPC(el.dataset.p, el.dataset.n).catch(e => toast(e.message, 6000)),
+  idest() { sceglieCartella({ titolo: 'Cartella OneDrive per le copie', minDepth: 1, ritorna: async p => { chiudi(); if (!p) return; try { await aj('/api/config', { json: { copia_dest: p } }); toast('Cartella copie impostata.'); pImp(); } catch (e) { toast(e.message, 5000); } } }); },
+  async idestx() { await aj('/api/config', { json: { copia_dest: '' } }); pImp(); },
+  async ipc() { try { const d = await window.showDirectoryPicker({ mode: 'readwrite' }); await idbSet('dir', d); pImp(); } catch {} },
+  async ipcx() { await idbSet('dir', null); pImp(); },
+  async ilat() { try { await aj('/api/config', { json: { url_app_tecnici: $('#i_lat').value.trim() } }); toast('Salvato.'); } catch (e) { toast(e.message, 5000); } },
+  async itest() { try { const r = await aj('/api/push/test', { json: {} }); toast(r.inviate ? 'Notifica inviata.' : 'Nessun telefono iscritto per il tuo utente.'); } catch (e) { toast(e.message, 5000); } },
+  sismod: popupSistema,
+  async siscopia() { const ok = await copiaTesto(SISTEMA_TESTO); if (ok) $('#sisok').hidden = false; else toast('Copia non riuscita: usa “Scarica il resoconto”.'); },
+  sisscarica() { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([SISTEMA_TESTO], { type: 'text/markdown' })); a.download = 'Resoconto sistema Nova.md'; a.click(); },
+  sisvedi() { modal(`<h2>Resoconto del sistema</h2><textarea readonly style="height:60vh;font:12.5px/1.45 monospace">${esc(SISTEMA_TESTO)}</textarea><div class="mfoot"><button class="btn sec" data-act="chiudi">Chiudi</button></div>`, true); },
+};
+function mostraAccesso(r) {
+  window.CRED = r.testo || `Utente: ${r.username}\nPIN: ${r.pin}`;
+  modal(`<h2>Accesso di ${esc(r.name)}</h2><p>Consegna questi dati al tecnico. <b>Il PIN non sarà più visibile.</b></p><pre class="cred">${esc(window.CRED)}</pre><div class="mfoot"><button class="btn" data-act="copiacred">Copia</button><button class="btn sec" data-act="chiudi">Chiudi</button></div>`);
+}
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-act]'); if (!el || el.tagName === 'SELECT') return;
+  const f = azioni[el.dataset.act]; if (!f) return;
+  if (el.tagName === 'A' && el.getAttribute('href')) return;
+  e.preventDefault();
+  try { await f(el); } catch (err) { toast(err.message, 5000); }
+});
+document.addEventListener('change', e => { const el = e.target; if (el.tagName === 'SELECT' && el.dataset.act && azioni[el.dataset.act]) azioni[el.dataset.act](el); });
+avvio();
