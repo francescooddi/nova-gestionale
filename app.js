@@ -120,11 +120,11 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) cont
 window.addEventListener('focus', controllaInattivita);
 
 // ---------- navigazione ----------
-const VOCI = [['cal', '📅', 'Calendario'], ['trasf', '🧳', 'Trasferte'], ['tec', '👷', 'Tecnici'], ['arch', '🗂', 'Archivio OneDrive'], ['imp', '⚙️', 'Impostazioni']];
+const VOCI = [['cal', '📅', 'Calendario'], ['trasf', '🧳', 'Trasferte'], ['tec', '👷', 'Tecnici'], ['arch', '🗂', 'Archivio OneDrive'], ['log', '🔐', 'Accessi'], ['imp', '⚙️', 'Impostazioni']];
 function route() {
   const k = (location.hash.slice(2) || 'cal').split('/')[0], pag = VOCI.find(v => v[0] === k) ? k : 'cal';
   $('#nav').innerHTML = VOCI.map(v => `<a class="${v[0] === pag ? 'on' : ''}" href="#/${v[0]}"><i>${v[1]}</i><span>${v[2]}</span></a>`).join('');
-  ({ cal: pCal, trasf: pTrasf, tec: pTec, arch: pArch, imp: pImp })[pag]().catch(e => { $('#view').innerHTML = `<div class="card err">${esc(e.message)}</div>`; });
+  ({ cal: pCal, trasf: pTrasf, tec: pTec, arch: pArch, log: pLog, imp: pImp })[pag]().catch(e => { $('#view').innerHTML = `<div class="card err">${esc(e.message)}</div>`; });
 }
 window.addEventListener('hashchange', route);
 const intest = (titolo, extra = '') => { $('#top').innerHTML = `<h1>${titolo}</h1>${extra}<button class="btn sec" id="esci2" title="Esci dal gestionale">⏻ Esci</button>`; $('#esci2').onclick = () => esci('Uscita eseguita.'); };
@@ -381,6 +381,25 @@ async function pArch() {
 }
 
 // ---------- impostazioni ----------
+// ---------- registro accessi ----------
+const dispositivo = ua => /iPhone|iPad/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'PC Windows' : /Mac/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : (ua ? 'altro' : '');
+async function pLog() {
+  intest('Registro accessi');
+  const j = await aj('/api/log?n=500'), f = S.logf || 'tutti', u = S.logu || '';
+  const utenti = [...new Set(j.log.map(e => e.user).filter(Boolean))].sort();
+  const l = j.log.filter(e => (f === 'tutti' || !e.ok) && (!u || e.user === u));
+  const nStr = j.log.filter(e => !e.ok && Date.now() - e.t < 86400000).length;
+  const fd = t => { const d = new Date(t); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  $('#view').innerHTML = `<div class="card"><div class="row" style="gap:10px;flex-wrap:wrap">
+      <div class="sp"><b>Chi è entrato e quando</b><br><span class="mut small">Ultimi ${j.log.length} eventi · ${nStr ? `<span class="pill w">${nStr} anomalie nelle ultime 24 ore</span>` : 'nessuna anomalia nelle ultime 24 ore'}</span></div>
+      <select id="logf"><option value="tutti"${f === 'tutti' ? ' selected' : ''}>Tutti gli eventi</option><option value="ko"${f === 'ko' ? ' selected' : ''}>Solo anomalie (PIN errati, blocchi)</option></select>
+      <select id="logu"><option value="">Tutti gli utenti</option>${utenti.map(x => `<option${x === u ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select>
+      <button class="btn sec sm" data-act="logrel">🔄 Aggiorna</button></div></div>
+    <div class="card"><table><tr><th>Quando</th><th>Utente</th><th>Evento</th><th>Dispositivo</th><th>Indirizzo</th></tr>
+    ${l.map(e => `<tr${e.ok ? '' : ' style="background:rgba(220,60,60,.12)"'}><td>${fd(e.t)}</td><td>${esc(e.user || '—')}</td><td>${e.ok ? '' : '⚠️ '}${esc(e.ev)}</td><td>${esc(dispositivo(e.ua))}</td><td class="mut small">${esc(e.ip || '')}</td></tr>`).join('') || '<tr><td colspan="5" class="mut">Nessun evento.</td></tr>'}</table></div>`;
+  $('#logf').onchange = ev => { S.logf = ev.target.value; pLog(); };
+  $('#logu').onchange = ev => { S.logu = ev.target.value; pLog(); };
+}
 async function pImp() {
   intest('Impostazioni');
   let c = {}, ping = {}; try { c = await aj('/api/config'); } catch {} try { ping = await aj('/api/ping'); } catch {}
@@ -418,6 +437,7 @@ const azioni = {
   },
   tsalva: salvaTrasf,
   async tdel() { const b = leggiForm(); if (!confirm('Eliminare la trasferta? Sparisce dalle app; la cartella e i file su OneDrive restano.')) return; try { await aj('/api/trasferte/remove', { json: { uid: b.uid } }); chiudi(); await carica(); route(); toast('Trasferta eliminata.'); } catch (e) { toast(e.message, 5000); } },
+  logrel() { return pLog(); },
   tecsel(el) { S.tecSel = el.dataset.u; S.tab = 'rapporti'; return pTec(); },
   tab(el) { S.tab = el.dataset.k; return scheda(S.tec.find(x => x.username === S.tecSel)); },
   anno(el) { S.anno = el.value; return scheda(S.tec.find(x => x.username === S.tecSel)); },
