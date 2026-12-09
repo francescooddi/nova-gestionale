@@ -24,6 +24,13 @@ Regola grafica: tutte le app usano la grafica Nova Automation (logo, sfondo, col
 - Modifica/riassegnazione/eliminazione ha effetto immediato nelle app tecnico (che si sincronizzano e avvisano). Avvisi "cartella non associata" in app titolare, gestionale e app tecnico: l'app tecnico tiene tutto nel telefono finché la cartella non è associata, poi carica.
 - Le trasferte revocate sparite dal server non si sincronizzano più; i dati locali restano nel telefono.
 
+## 3b. Presenza dei tecnici e sovrapposizioni (calendario)
+- Ogni trasferta può avere, per ciascun tecnico, un periodo di presenza (campo "periodi": utente → dal, al). Se manca, il tecnico c'è per tutta la trasferta. Il Worker accetta sempre i periodi: date invertite si raddrizzano, date fuori dalla trasferta si accettano, valori non validi si ignorano (mai errori bloccanti). Il tecnico vede nella sua app solo le proprie date (i campi inizio_tot e fine_tot conservano quelle intere); titolare e gestionale vedono i periodi. L'app titolare non li modifica ma li conserva.
+- Il gestionale divide la barra della trasferta in tratti con lo stesso gruppo di tecnici (a strisce se più tecnici). Se lo stesso tecnico è in due trasferte negli stessi giorni, i tratti coinvolti lampeggiano in rosso e compare un avviso sopra il calendario (non blocca nulla).
+
+## 3c. Rapporto ore della trasferta (Fosber): dati dalla cartella
+- Il nome della cartella assegnata dal titolare ha la forma BES 26 50960_CLIENTE_[STATO]_Referente. L'app tecnici precompila Customer (cliente), Contact (referente) e N. BES; lo stato si ignora (il tipo di trasferta lo sceglie il tecnico a mano). I campi restano modificabili: ciò che il tecnico cambia non viene più sovrascritto. Se il nome non segue lo schema non si precompila nulla. Codice: datiCartella() in ore.js dell'app tecnici.
+
 ## 4. Ore mensili (app tecnico)
 - Posizione dei file (dal 9/12/2026): il PDF mensile va in **Report Mensili/<AAAA-MM Mese>/Ore_<Nome>_<Mese>_<anno>.pdf** (raccolta SharePoint di Nova, accanto a "Tecnici NovaApp"; il tecnico può solo depositarvi il proprio PDF, non leggere); il JSON "Ore_AAAA-MM.json" resta in Tecnici NovaApp/<Nome>/Ore mensili. Gestionale e app titolare leggono i PDF dalla nuova cartella e, per i vecchi, anche da Ore mensili. Nome configurabile con lib_report.
 - Righe: data + voce (Lavoro, Viaggio, Ferie, Malattia, Hr di permesso, Riposo Compensativo) + luogo (Ufficio, Trasferta Italia, Trasferta EU, Trasferta Extra EU; obbligatorio per Lavoro/Viaggio) + ore. 1 giornata = 8 ore. Pulsante "Porta le ore delle trasferte" importa le ore dal mese mostrato usando il tipo di trasferta (Ufficio/Italia/EU/Extra EU).

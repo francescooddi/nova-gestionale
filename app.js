@@ -110,33 +110,61 @@ function route() {
 window.addEventListener('hashchange', route);
 const intest = (titolo, extra = '') => { $('#top').innerHTML = `<h1>${titolo}</h1>${extra}`; };
 
+// ---------- presenza dei tecnici e sovrapposizioni ----------
+const perDi = (t, u) => (t.periodi && t.periodi[u]) || { dal: t.inizio, al: t.fine };
+// la trasferta si divide in tratti in cui è presente lo stesso gruppo di tecnici (senza periodi: un tratto solo)
+function segmenti(t) {
+  const us = t.tecnici || [];
+  if (!t.periodi || !us.some(u => t.periodi[u])) return [{ da: t.inizio, a: t.fine, tec: us }];
+  let lo = t.inizio, hi = t.fine; for (const u of us) { const p = perDi(t, u); if (p.dal < lo) lo = p.dal; if (p.al > hi) hi = p.al; }
+  const pt = new Set([lo, addD(hi, 1)]); for (const u of us) { const p = perDi(t, u); pt.add(p.dal); pt.add(addD(p.al, 1)); }
+  const o = [...pt].filter(d => d >= lo && d <= addD(hi, 1)).sort(), out = [];
+  for (let i = 0; i < o.length - 1; i++) {
+    const da = o[i], a = addD(o[i + 1], -1), tec = us.filter(u => { const p = perDi(t, u); return p.dal <= da && p.al >= da; });
+    const l = out[out.length - 1]; if (l && l.tec.join() === tec.join()) l.a = a; else out.push({ da, a, tec });
+  }
+  return out;
+}
+// stesso tecnico in due trasferte diverse negli stessi giorni (non blocca nulla: serve solo a segnalare)
+function conflitti() {
+  const per = {}, out = [];
+  for (const t of S.tr) for (const u of t.tecnici || []) { const p = perDi(t, u); (per[u] = per[u] || []).push({ t, dal: p.dal, al: p.al }); }
+  for (const [u, l] of Object.entries(per)) for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) {
+    const a = l[i], b = l[j]; if (a.dal <= b.al && b.dal <= a.al) out.push({ u, a: a.t, b: b.t, dal: a.dal > b.dal ? a.dal : b.dal, al: a.al < b.al ? a.al : b.al });
+  }
+  return out.sort((x, y) => x.dal < y.dal ? -1 : 1);
+}
+const testoConf = c => `<b>${esc(nomeTec(c.u))}</b>: «${esc(nomeTrasf(c.a))}» e «${esc(nomeTrasf(c.b))}» ${c.dal === c.al ? 'il ' + fData(c.dal).slice(0, 5) : 'dal ' + fData(c.dal).slice(0, 5) + ' al ' + fData(c.al).slice(0, 5)}`;
+const testoPer = (t, u) => { const p = t.periodi && t.periodi[u]; return p ? ` <small>(${fData(p.dal).slice(0, 5)}–${fData(p.al).slice(0, 5)})</small>` : ''; };
+
 // ---------- calendario ----------
 async function pCal() {
   const y = S.mese.getFullYear(), m = S.mese.getMonth();
   intest(`${MESI[m]} ${y}`, `<button class="btn sec" data-act="cprev">◀</button><button class="btn sec" data-act="coggi">Oggi</button><button class="btn sec" data-act="cnext">▶</button><button class="btn" data-act="tnuova">+ Nuova trasferta</button>`);
   const primo = new Date(y, m, 1), inizio = new Date(y, m, 1 - ((primo.getDay() + 6) % 7)), ultimoG = iso(new Date(y, m + 1, 0)), oggi = iso(new Date());
-  let h = '', d0 = inizio;
+  let h = '', d0 = inizio; const CONF = conflitti();
   while (iso(d0) <= ultimoG) {
     const giorni = [...Array(7)].map((_, i) => addD(iso(d0), i)), a = giorni[0], b = giorni[6];
-    const ts = S.tr.filter(t => t.inizio <= b && t.fine >= a).sort((p, q) => p.inizio < q.inizio ? -1 : p.inizio > q.inizio ? 1 : (q.fine > p.fine ? 1 : -1));
+    const ts = S.tr.flatMap(t => segmenti(t).map((s, k) => ({ ...t, _t: t, _s: s, _k: k, tecnici: s.tec, inizio: s.da, fine: s.a }))).filter(t => t.inizio <= b && t.fine >= a).sort((p, q) => p.inizio < q.inizio ? -1 : p.inizio > q.inizio ? 1 : (q.fine > p.fine ? 1 : -1));
     const lanes = []; let barre = '';
     for (const t of ts) {
       const c0 = Math.max(0, giorni.indexOf(t.inizio < a ? a : t.inizio)), c1 = giorni.indexOf(t.fine > b ? b : t.fine);
       let l = lanes.findIndex(e => e < c0); if (l < 0) { l = lanes.length; lanes.push(-1); } lanes[l] = c1;
-      const tn = (t.tecnici || []).map(u => nomeTec(u).split(' ').pop()).join(', ');
-      barre += `<div class="bar ${t.tecnici.length ? '' : 'nu'}${t.inizio < a ? ' cs' : ''}${t.fine > b ? ' ce' : ''}" data-act="tapri" data-u="${esc(t.uid)}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${l + 1};${sfondoTrasf(t)}" title="${esc(nomeTrasf(t))} — ${esc(t.luogo || '')} — ${esc(tn || 'nessun tecnico')}">${t.cartella ? '' : '⚠ '}${esc(nomeTrasf(t))}${t.luogo ? ' · ' + esc(t.luogo) : ''}${tn ? ' · ' + esc(tn) : ''}</div>`;
+      const tn = (t.tecnici || []).map(u => nomeTec(u).split(' ').pop()).join(', '), cl = CONF.some(c => (c.a === t._t || c.b === t._t) && t.tecnici.includes(c.u) && c.dal <= t.fine && c.al >= t.inizio);
+      barre += `<div class="bar ${t.tecnici.length ? '' : 'nu'}${cl ? ' clash' : ''}${t.inizio < a ? ' cs' : ''}${t.fine > b ? ' ce' : ''}" data-act="tapri" data-u="${esc(t.uid)}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${l + 1};${sfondoTrasf(t)}" title="${esc(nomeTrasf(t))} — ${esc(t.luogo || '')} — ${esc(tn || 'nessun tecnico')}${cl ? ' — ⚠ SOVRAPPOSTA' : ''}">${cl ? '⚠ ' : ''}${t._k ? '↳ ' : (t.cartella ? '' : '⚠ ') + esc(nomeTrasf(t)) + (t.luogo ? ' · ' + esc(t.luogo) : '') + (tn ? ' · ' : '')}${esc(tn)}</div>`;
     }
     h += `<div class="wk" style="min-height:${Math.max(104, 36 + lanes.length * 28)}px"><div class="bg">${giorni.map((x, i) => `<div class="${pD(x).getMonth() !== m ? 'out' : ''} ${i > 4 ? 'we' : ''} ${x === oggi ? 'oggi' : ''}" data-act="tgiorno" data-d="${x}"><b>${pD(x).getDate()}</b></div>`).join('')}</div><div class="ov">${barre}</div></div>`;
     d0 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 7);
   }
-  const senzaCart = S.tr.filter(t => !t.cartella).length;
+  const senzaCart = S.tr.filter(t => !t.cartella).length, vis = CONF.filter(c => c.dal <= ultimoG && c.al >= iso(primo));
   $('#view').innerHTML = `<div class="leg">${S.tec.map(t => `<span><i class="dot" style="background:${colTec(t.username)}"></i>${esc(t.name)}</span>`).join('') || '<span class="mut">Nessun tecnico: aggiungili dalla pagina Tecnici.</span>'}<span><i class="dot" style="background:repeating-linear-gradient(45deg,#8a949c,#8a949c 3px,#aab3ba 3px,#aab3ba 6px)"></i>senza tecnico</span><span class="mut">⚠ cartella non associata${senzaCart ? ` (${senzaCart})` : ''}</span></div>
+    ${vis.length ? `<div class="warnbox">⚠ <b>${vis.length} ${vis.length === 1 ? 'sovrapposizione' : 'sovrapposizioni'}</b> in questo mese (le trasferte coinvolte lampeggiano). Non blocca nulla: puoi lasciare tutto così finché non le sistemi.<br>${vis.map(c => `<a class="cl" style="cursor:pointer" data-act="tapri" data-u="${esc(c.a.uid)}">${testoConf(c)}</a>`).join('<br>')}</div>` : ''}
     <div class="cal"><div class="dow">${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map(x => `<div>${x}</div>`).join('')}</div>${h}</div>`;
 }
 
 // ---------- trasferta (crea / modifica) ----------
-function bozzaDa(t, d) { return t ? { uid: t.uid, nome: t.senza_nome ? '' : t.nome, inizio: t.inizio, fine: t.fine, luogo: t.luogo || '', tecnici: [...t.tecnici], cartella: t.cartella || '', cartMod: false, mode: t.cartella ? 'resta' : 'dopo' }
-  : { uid: '', nome: '', inizio: d, fine: d, luogo: '', tecnici: [], cartella: '', cartMod: false, mode: 'dopo' }; }
+function bozzaDa(t, d) { return t ? { uid: t.uid, nome: t.senza_nome ? '' : t.nome, inizio: t.inizio, fine: t.fine, luogo: t.luogo || '', tecnici: [...t.tecnici], periodi: JSON.parse(JSON.stringify(t.periodi || {})), cartella: t.cartella || '', cartMod: false, mode: t.cartella ? 'resta' : 'dopo' }
+  : { uid: '', nome: '', inizio: d, fine: d, luogo: '', tecnici: [], periodi: {}, cartella: '', cartMod: false, mode: 'dopo' }; }
 function formTrasf(b) {
   const nuova = !b.uid;
   modal(`<h2>${nuova ? 'Nuova trasferta' : 'Trasferta'}</h2>
@@ -144,6 +172,8 @@ function formTrasf(b) {
     <div class="grid2"><label class="f"><span>Luogo</span><input type="text" id="t_l" value="${esc(b.luogo)}" placeholder="es. Lione"></label><label class="f"><span>Nome (facoltativo)</span><input type="text" id="t_n" value="${esc(b.nome)}" placeholder="es. Fosber Francia"></label></div>
     <label class="f"><span>Tecnici assegnati</span></label>
     <div class="chips" style="margin:-6px 0 14px">${S.tec.map(t => `<span class="chip${b.tecnici.includes(t.username) ? ' on' : ''}" style="--c:${colTec(t.username)}" data-act="ttog" data-u="${esc(t.username)}">${esc(t.name)}</span>`).join('') || '<span class="mut">Nessun tecnico</span>'}</div>
+    ${b.tecnici.length ? `<label class="f"><span>Presenza di ciascun tecnico <small class="mut">— lascia vuoto se c'è per tutta la trasferta; compila "dal" se arriva dopo e/o "al" se parte prima</small></span></label>
+    <div style="margin:-6px 0 14px">${b.tecnici.map(u => { const p = (b.periodi || {})[u] || {}; return `<div class="row" style="gap:8px;margin:4px 0"><span style="width:190px;color:${colTec(u)};font-weight:600">${esc(nomeTec(u))}</span>dal <input type="date" class="pp" data-u="${esc(u)}" data-k="dal" value="${esc(p.dal || '')}"> al <input type="date" class="pp" data-u="${esc(u)}" data-k="al" value="${esc(p.al || '')}"></div>`; }).join('')}</div>` : ''}
     <label class="f"><span>Cartella su OneDrive</span></label>
     <div style="margin:-6px 0 4px">
       ${!nuova && b.cartella ? `<label class="row"><input type="radio" name="cm" value="resta" ${b.mode === 'resta' ? 'checked' : ''}> Resta: <code>${esc(b.cartella)}</code></label>` : ''}
@@ -156,15 +186,17 @@ function formTrasf(b) {
 }
 function leggiForm() {
   const b = window.BOZ; b.inizio = $('#t_i').value; b.fine = $('#t_f').value; b.luogo = $('#t_l').value.trim(); b.nome = $('#t_n').value.trim();
+  b.periodi = {}; for (const e of document.querySelectorAll('.pp')) { const u = e.dataset.u; if (!e.value) continue; (b.periodi[u] = b.periodi[u] || {})[e.dataset.k] = e.value; }
+  for (const u of Object.keys(b.periodi)) b.periodi[u] = { dal: b.periodi[u].dal || b.inizio, al: b.periodi[u].al || b.fine };
   const r = document.querySelector('input[name=cm]:checked'); if (r) b.mode = r.value; return b;
 }
 async function salvaTrasf() {
   const b = leggiForm();
   if (!b.inizio || !b.fine || b.fine < b.inizio) return toast('Controlla le date.');
-  const body = { uid: b.uid, nome: b.nome, inizio: b.inizio, fine: b.fine, luogo: b.luogo, tecnici: b.tecnici };
+  const body = { uid: b.uid, nome: b.nome, inizio: b.inizio, fine: b.fine, luogo: b.luogo, tecnici: b.tecnici, periodi: b.periodi || {} };
   if (b.mode === 'auto') body.cartella = 'auto'; else if (b.mode === 'dopo') body.cartella = b.uid && b.cartella ? undefined : ''; else if (b.mode === 'scelta') { if (!b.cartella) return toast('Scegli la cartella.'); body.cartella = b.cartella; }
   if (b.mode === 'dopo' && b.uid && b.cartella) body.cartella = '';   // tolgo l'associazione solo se l'hai chiesto
-  try { await aj('/api/assegna', { json: body }); chiudi(); await carica(); route(); toast('Trasferta salvata: i tecnici sono già aggiornati.'); } catch (e) { toast(e.message, 5000); }
+  try { const rs = await aj('/api/assegna', { json: body }); chiudi(); await carica(); route(); const cf = conflitti().filter(c => c.a.uid === rs.uid || c.b.uid === rs.uid); toast(cf.length ? '⚠ Trasferta salvata, ma c\'è una sovrapposizione: ' + cf.map(c => nomeTec(c.u)).join(', ') + ' (lampeggia nel calendario). Puoi lasciare così.' : 'Trasferta salvata: i tecnici sono già aggiornati.', cf.length ? 7000 : undefined); } catch (e) { toast(e.message, 5000); }
 }
 
 // ---------- selettore cartelle OneDrive ----------
@@ -194,7 +226,7 @@ async function pTrasf() {
   const l = [...S.tr].sort((a, b) => a.inizio < b.inizio ? 1 : -1);
   $('#view').innerHTML = `<div class="card"><table><tr><th>Periodo</th><th>Trasferta</th><th>Luogo</th><th>Tecnici</th><th>Cartella</th></tr>
     ${l.map(t => `<tr class="cl" data-act="tapri" data-u="${esc(t.uid)}"><td>${fData(t.inizio)} → ${fData(t.fine)}</td><td><b>${esc(nomeTrasf(t))}</b></td><td>${esc(t.luogo || '')}</td>
-      <td>${t.tecnici.map(u => `<span class="pill" style="background:${colTec(u)};color:#fff">${esc(nomeTec(u))}</span>`).join(' ') || '<span class="mut">—</span>'}</td>
+      <td>${t.tecnici.map(u => `<span class="pill" style="background:${colTec(u)};color:#fff">${esc(nomeTec(u))}${testoPer(t, u)}</span>`).join(' ') || '<span class="mut">—</span>'}</td>
       <td>${t.cartella ? `<span class="small">${esc(t.cartella.replace(/^Trasferte\//, ''))}</span>` : '<span class="pill w">⚠ non associata</span>'}</td></tr>`).join('') || '<tr><td colspan=5 class="mut">Nessuna trasferta.</td></tr>'}</table></div>`;
 }
 

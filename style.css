@@ -63,3 +63,7 @@ td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:middle}tr
 [hidden]{display:none!important}
 #nav a{text-decoration:none}
 a.btn{text-decoration:none;display:inline-block}
+
+.bar.clash{outline:2px solid #ff2d2d;outline-offset:-1px;animation:lampeggia 1s ease-in-out infinite;z-index:2}
+@keyframes lampeggia{0%,100%{box-shadow:0 0 0 0 #ff2d2d00;filter:none}50%{box-shadow:0 0 0 3px #ff2d2d,0 0 14px 4px #ff2d2d;filter:brightness(1.4)}}
+@media (prefers-reduced-motion:reduce){.bar.clash{animation:none;box-shadow:0 0 0 3px #ff2d2d}}
