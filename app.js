@@ -242,7 +242,7 @@ async function scheda(t) {
   if (dati.err && S.tab === 'saldi') dati.mesi = [], dati.err = '';
   if (dati.err) { c.innerHTML = `<div class="card err">${esc(dati.err)}</div>`; return; }
   if (S.tab === 'rapporti') {
-    c.innerHTML = dati.mesi.length ? dati.mesi.map(m => `<div class="card"><div class="row"><h3 style="margin:0" class="sp">${MESI[+m.k.slice(5) - 1]} ${m.k.slice(0, 4)} ${m.pdf ? '<span class="pill g">inviato</span>' : '<span class="pill w">in compilazione</span>'}</h3>${m.pdf ? bottoniFile(dati.dir + '/' + m.pdf.name, m.pdf.name) : ''}</div>
+    c.innerHTML = dati.mesi.length ? dati.mesi.map(m => `<div class="card"><div class="row"><h3 style="margin:0" class="sp">${MESI[+m.k.slice(5) - 1]} ${m.k.slice(0, 4)} ${m.pdf ? '<span class="pill g">inviato</span>' : '<span class="pill w">in compilazione</span>'}</h3>${m.pdf ? bottoniFile(m.pdf.path, m.pdf.name) : ''}</div>
       ${m.sum ? `<div class="kpi" style="margin:12px 0 0"><div><b>${fh(m.sum.tot / 8)}</b><span>giornate (${fh(m.sum.tot)} h)</span></div><div><b>${fh(m.sum.lav / 8)}</b><span>lavoro + viaggio</span></div>${Object.entries(m.sum.luoghi).map(([l, h]) => `<div><b>${fh(h / 8)}</b><span>${esc(l)}</span></div>`).join('')}</div>` : '<div class="mut small">Dati non disponibili.</div>'}</div>`).join('') : '<div class="card mut">Nessun rapporto presente per questo tecnico.</div>';
     return;
   }
@@ -276,13 +276,22 @@ async function scheda(t) {
     <div class="bars" style="margin-top:14px">${chiavi.map(k => `<div class="r"><span>${esc(k)}</span><i style="width:${Math.round((lu[k].lavoro + lu[k].viaggio) / 8 / max * 340)}px"></i><b>${fh((lu[k].lavoro + lu[k].viaggio) / 8)} gg</b></div>`).join('')}</div>
     ${Object.keys(altre).length ? `<h3 style="margin-top:18px">Assenze</h3><table>${Object.entries(altre).map(([v, h]) => `<tr><td>${esc(v)}</td><td>${fh(h)} h · ${fh(h / 8)} gg</td></tr>`).join('')}</table>` : ''}</div>`;
 }
+// PDF mensili: Report Mensili/<AAAA-MM Mese>/Ore_<Nome>_<Mese>_<anno>.pdf (+ vecchia posizione Tecnici/<Nome>/Ore mensili)
+async function pdfMensili(t, vecchi) {
+  const pre = 'Ore_' + String(t.name).replace(/[\\/:*?"<>|]/g, '_').trim().replace(/ /g, '_') + '_', out = vecchi.slice();
+  let mesi = []; try { mesi = ((await aj('/api/list?path=' + encodeURIComponent('Report Mensili'))).items || []).filter(i => i.dir); } catch {}
+  const liste = await Promise.all(mesi.map(async m => { try { return ((await aj('/api/list?path=' + encodeURIComponent('Report Mensili/' + m.name))).items || []).map(i => ({ ...i, path: 'Report Mensili/' + m.name + '/' + i.name })); } catch { return []; } }));
+  for (const l of liste) for (const i of l) if (!i.dir && i.name.startsWith(pre)) out.push(i);
+  return out;
+}
 const CACHE_RAPP = {};
 async function rapportiTec(t) {
   const dir = t.cartella + '/Ore mensili';
   if (CACHE_RAPP[t.username] && Date.now() - CACHE_RAPP[t.username].ts < 60000) return CACHE_RAPP[t.username].v;
   let items; try { items = (await aj('/api/list?path=' + encodeURIComponent(dir))).items; } catch (e) { return { err: /inesistente|404/.test(e.message) ? 'Nessun rapporto: il tecnico non ha ancora inviato nulla.' : e.message }; }
   const MI = MESI.map(x => x.toLowerCase()), pdf = {}, js = new Set();
-  for (const i of items) { if (i.dir) continue; const m = /^Ore_.*_([A-Za-zàèéìòù]+)_(\d{4})\.pdf$/i.exec(i.name); if (m) { const k = MI.indexOf(m[1].toLowerCase()); if (k >= 0) { const key = m[2] + '-' + pad(k + 1); if (!pdf[key] || i.mtime > pdf[key].mtime) pdf[key] = i; } continue; } const d = /^Ore_(\d{4}-\d{2})\.json$/.exec(i.name); if (d) js.add(d[1]); }
+  const pdfTutti = await pdfMensili(t, items.filter(i => !i.dir && /\.pdf$/i.test(i.name)).map(i => ({ ...i, path: dir + '/' + i.name })));
+  for (const i of [...items.filter(i => !i.dir && !/\.pdf$/i.test(i.name)), ...pdfTutti]) { if (i.dir) continue; const m = /^Ore_.*_([A-Za-zàèéìòù]+)_(\d{4})\.pdf$/i.exec(i.name); if (m) { const k = MI.indexOf(m[1].toLowerCase()); if (k >= 0) { const key = m[2] + '-' + pad(k + 1); if (!pdf[key] || i.mtime > pdf[key].mtime) pdf[key] = i; } continue; } const d = /^Ore_(\d{4}-\d{2})\.json$/.exec(i.name); if (d) js.add(d[1]); }
   const chiavi = [...new Set([...Object.keys(pdf), ...js])].sort().reverse();
   const mesi = await Promise.all(chiavi.map(async k => {
     let sum = null;

@@ -25,6 +25,7 @@ Regola grafica: tutte le app usano la grafica Nova Automation (logo, sfondo, col
 - Le trasferte revocate sparite dal server non si sincronizzano più; i dati locali restano nel telefono.
 
 ## 4. Ore mensili (app tecnico)
+- Posizione dei file (dal 9/12/2026): il PDF mensile va in **Report Mensili/<AAAA-MM Mese>/Ore_<Nome>_<Mese>_<anno>.pdf** (raccolta SharePoint di Nova, accanto a "Tecnici NovaApp"; il tecnico può solo depositarvi il proprio PDF, non leggere); il JSON "Ore_AAAA-MM.json" resta in Tecnici NovaApp/<Nome>/Ore mensili. Gestionale e app titolare leggono i PDF dalla nuova cartella e, per i vecchi, anche da Ore mensili. Nome configurabile con lib_report.
 - Righe: data + voce (Lavoro, Viaggio, Ferie, Malattia, Hr di permesso, Riposo Compensativo) + luogo (Ufficio, Trasferta Italia, Trasferta EU, Trasferta Extra EU; obbligatorio per Lavoro/Viaggio) + ore. 1 giornata = 8 ore. Pulsante "Porta le ore delle trasferte" importa le ore dal mese mostrato usando il tipo di trasferta (Ufficio/Italia/EU/Extra EU).
 - Nel telefono non si vede un resoconto: solo calendario con giorni inseriti in verde. Il rapporto mensile PDF (senza firma, con riepilogo in ore e giornate) e il JSON "Ore_AAAA-MM.json" (righe e giornate) vanno SOLO su OneDrive in Tecnici/<nome>/Ore mensili (PDF "Ore_<Nome>_<Mese>_<anno>.pdf"); sul telefono non resta copia. Frecce: solo il mese scorso, e solo se il suo rapporto non è stato inviato.
 - Il Worker segna il mese come inviato quando arriva il PDF (KV "ore:<utente>").
