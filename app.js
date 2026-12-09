@@ -187,7 +187,9 @@ async function pCal() {
     ${vis.length ? `<div class="warnbox">⚠ <b>${vis.length} ${vis.length === 1 ? 'sovrapposizione' : 'sovrapposizioni'}</b> in questo mese (le trasferte coinvolte lampeggiano). Non blocca nulla: puoi lasciare tutto così finché non le sistemi.<br>${vis.map(c => `<a class="cl" style="cursor:pointer" data-act="tapri" data-u="${esc(c.a.uid)}">${testoConf(c)}</a>`).join('<br>')}</div>` : ''}
     <div class="cal"><div class="dow">${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map(x => `<div>${x}</div>`).join('')}</div>${h}</div>`;
   if (!S.split) { $('#view').innerHTML = novaH; return; }
-  $('#view').innerHTML = `<div class="split"><div><h3 class="sth">📅 Calendario Nova</h3>${novaH}</div><div><h3 class="sth">🗓 Google Calendar <small class="mut">— sola lettura · clic su un evento per importarlo</small></h3><div id="colG"><div class="card mut">Carico Google Calendar…</div></div></div></div>`;
+  const anim = S.splitAnim; S.splitAnim = false;
+  $('#view').innerHTML = `<div class="gsplit${anim ? ' ini' : ''}"><div class="gcol"><h3 class="sth">🗓 Google Calendar <small class="mut">— sola lettura · clic su un evento per importarlo</small></h3><div id="colG"><div class="card mut">Carico Google Calendar…</div></div></div><div class="ncol"><h3 class="sth">📅 Calendario Nova</h3>${novaH}</div></div>`;
+  if (anim) requestAnimationFrame(() => requestAnimationFrame(() => { const sp = document.querySelector('.gsplit'); if (sp) sp.classList.remove('ini'); }));
   const h2 = await gcalGrid(y, m); const cg = $('#colG'); if (cg) cg.innerHTML = h2;
 }
 // calendario Google affiancato (sola lettura): gli eventi si importano come trasferte NON assegnate
@@ -459,7 +461,11 @@ function popupSistema() {
 // ---------- azioni ----------
 const azioni = {
   login, chiudi,
-  gsplit() { S.split = !S.split; return pCal(); },
+  gsplit() {
+    if (!S.split) { S.split = true; S.splitAnim = true; return pCal(); }
+    const sp = document.querySelector('.gsplit'); if (!sp) { S.split = false; return pCal(); }
+    sp.classList.add('ini'); setTimeout(() => { S.split = false; pCal(); }, 360);              // chiusura: Google scivola via, Nova torna a tutta larghezza
+  },
   gimp(el) {
     const e = (S.gev || {})[el.dataset.g]; if (!e) return;
     modal(`<h2>🗓 ${esc(e.titolo)}</h2><p>Dal <b>${fData(e.inizio)}</b> al <b>${fData(e.fine)}</b>${e.luogo ? ' · ' + esc(e.luogo) : ''}</p><p class="mut small">Presente nei calendari Google: ${esc(e.cal.join(', '))}</p>
