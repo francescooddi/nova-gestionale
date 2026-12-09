@@ -92,3 +92,6 @@ a.btn{text-decoration:none;display:inline-block}
 .okl{color:#157a15;font-weight:800}.bar.gbar .okl{background:#e3f7e3;border-radius:4px;padding:0 5px;text-shadow:none;font-size:11px}
 
 input.mask{-webkit-text-security:disc;text-security:disc}
+
+.lampo{color:#ff8a00;animation:lamp 1s ease-in-out infinite;font-weight:800}
+.bar.gbar.modif{background:#ffe3c2;color:#6b3a00;text-shadow:none;outline:2px solid #ff9a2e}.bar.gbar .lampo{background:#fff;border-radius:4px;padding:0 5px;text-shadow:none;font-size:11px}

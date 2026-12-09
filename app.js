@@ -205,7 +205,11 @@ async function gcalGrid(y, m, prov) {
   const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const simili = (ne, n2) => ne.length > 2 && n2.length > 2 && (n2.includes(ne) || ne.includes(n2));
   for (const e of r.eventi) {                                                   // assoc = abbinato a una trasferta Nova; sovr = si sovrappone a trasferte Nova non abbinate
-    if (e.importata) { e.gia = 'assoc'; e.giaNome = nomeTrasf(S.tr.find(t => t.uid === e.importata) || {}); continue; }
+    if (e.importata) {                                                           // abbinato: «associata» se le date coincidono con la trasferta Nova (o con quelle già accettate), altrimenti «modificata»
+      const tr = S.tr.find(t => t.uid === e.importata); e.tr = tr || null; e.giaNome = nomeTrasf(tr || {});
+      const uguale = !tr || (tr.inizio === e.inizio && tr.fine === e.fine) || (e.ack && e.ack.inizio === e.inizio && e.ack.fine === e.fine);
+      e.gia = uguale ? 'assoc' : 'mod'; continue;
+    }
     const ne = norm(e.titolo);
     e.cands = S.tr.filter(t => !(t.ext && t.ext[e.prov]) && t.inizio <= e.fine && t.fine >= e.inizio && ((t.inizio === e.inizio && t.fine === e.fine) || simili(ne, norm(nomeTrasf(t))) || (e.tec || []).some(u => (t.tecnici || []).includes(u))))
       .sort((p, q) => ((q.inizio === e.inizio && q.fine === e.fine) - (p.inizio === e.inizio && p.fine === e.fine)) || (simili(ne, norm(nomeTrasf(q))) - simili(ne, norm(nomeTrasf(p)))));
@@ -218,15 +222,15 @@ async function gcalGrid(y, m, prov) {
     for (const e of r.eventi.filter(e => e.inizio <= b && e.fine >= a)) {
       const c0 = Math.max(0, giorni.indexOf(e.inizio < a ? a : e.inizio)), c1 = giorni.indexOf(e.fine > b ? b : e.fine);
       let l = 0; while ((lanes[l] ?? -1) >= c0) l++; lanes[l] = c1;
-      const cls = e.gia === 'assoc' ? ' assoc' : e.gia === 'sovr' ? ' ovl' : '', et = e.gia === 'assoc' ? '<b class="okl">✓ associata</b> ' : e.gia === 'sovr' ? '<b class="lamp">⚠ sovrapposta</b> ' : '';
-      barre += `<div class="bar gbar ${prov}${cls}${e.inizio < a ? ' cs' : ''}${e.fine > b ? ' ce' : ''}" data-act="gimp" data-g="${esc(e.id)}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${l + 1}" title="${esc(e.titolo)} — ${esc(e.cal.join(', '))}${e.gia === 'assoc' ? ' — associata a «' + esc(e.giaNome) + '»' : e.gia === 'sovr' ? ' — si sovrappone a «' + esc(e.cands[0] ? nomeTrasf(e.cands[0]) : '') + '»' : ''}">${et}${esc(e.titolo)}</div>`;
+      const cls = e.gia === 'assoc' ? ' assoc' : e.gia === 'sovr' ? ' ovl' : e.gia === 'mod' ? ' modif' : '', et = e.gia === 'assoc' ? '<b class="okl">✓ associata</b> ' : e.gia === 'sovr' ? '<b class="lamp">⚠ sovrapposta</b> ' : e.gia === 'mod' ? '<b class="lampo">⚠ trasferta modificata</b> ' : '';
+      barre += `<div class="bar gbar ${prov}${cls}${e.inizio < a ? ' cs' : ''}${e.fine > b ? ' ce' : ''}" data-act="gimp" data-g="${esc(e.id)}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${l + 1}" title="${esc(e.titolo)} — ${esc(e.cal.join(', '))}${e.gia === 'mod' ? ' — date cambiate rispetto alla trasferta «' + esc(e.giaNome) + '»' : e.gia === 'assoc' ? ' — associata a «' + esc(e.giaNome) + '»' : e.gia === 'sovr' ? ' — si sovrappone a «' + esc(e.cands[0] ? nomeTrasf(e.cands[0]) : '') + '»' : ''}">${et}${esc(e.titolo)}</div>`;
     }
     h += `<div class="wk" style="min-height:${Math.max(104, 36 + lanes.length * 28)}px"><div class="bg">${giorni.map((x, i) => `<div class="${pD(x).getMonth() !== m ? 'out' : ''} ${i > 4 ? 'we' : ''} ${x === oggi ? 'oggi' : ''}" style="cursor:default"><b>${pD(x).getDate()}</b></div>`).join('')}</div><div class="ov">${barre}</div></div>`;
     d0 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 7);
   }
   const dg = r.diag || {}, riep = `Letti nel calendario: ${dg.interi ?? 0} eventi a giorno intero o su più giorni (in tutte le date), ${dg.orari ?? 0} appuntamenti orari (esclusi per riservatezza), ${r.ricorrenti_ignorati || 0} ricorrenti (ignorati).`;
   const av = [...(r.errori || []).map(x => '⚠ ' + esc(x)), !r.eventi.length ? 'Nessun evento a giorno intero in questo periodo. ' + esc(riep) : '', r.ricorrenti_ignorati && r.eventi.length ? `${r.ricorrenti_ignorati} eventi ricorrenti ignorati` : ''].filter(Boolean);
-  return `${av.length ? `<div class="warnbox">${av.join('<br>')}</div>` : ''}<div class="cal"><div class="dow">${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map(x => `<div>${x}</div>`).join('')}</div>${h}</div><p class="mut small">Si vedono solo eventi a giorno intero o su più giorni (gli appuntamenti orari restano privati). Gli eventi uguali in più calendari compaiono una volta sola. <b class="okl">✓ associata</b> = già abbinata a una trasferta Nova · grigio con <b class="lamp">⚠ sovrapposta</b> = c'è già qualcosa di simile in Nova: aprilo per abbinarla o importarla comunque.<br>${esc(riep)}</p>`;
+  return `${av.length ? `<div class="warnbox">${av.join('<br>')}</div>` : ''}<div class="cal"><div class="dow">${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map(x => `<div>${x}</div>`).join('')}</div>${h}</div><p class="mut small">Si vedono solo eventi a giorno intero o su più giorni (gli appuntamenti orari restano privati). Gli eventi uguali in più calendari compaiono una volta sola. <b class="okl">✓ associata</b> = già abbinata a una trasferta Nova · <b class="lampo">⚠ trasferta modificata</b> = abbinata ma le date dell'evento sono cambiate: allinea Nova o segna come ok · grigio con <b class="lamp">⚠ sovrapposta</b> = c'è già qualcosa di simile in Nova: aprilo per abbinarla o importarla comunque.<br>${esc(riep)}</p>`;
 }
 
 // ---------- trasferta (crea / modifica) ----------
@@ -488,6 +492,14 @@ const azioni = {
   gimp(el) {
     const e = (S.gev || {})[el.dataset.g]; if (!e) return;
     const per = `Dal <b>${fData(e.inizio)}</b> al <b>${fData(e.fine)}</b>${e.luogo ? ' · ' + esc(e.luogo) : ''}`, chi = `<p class="mut small">Presente nei calendari: ${esc(e.cal.join(', '))}</p>`;
+    if (e.gia === 'mod') {
+      const t = e.tr, ack = e.ack ? `${fData(e.ack.inizio)} → ${fData(e.ack.fine)}` : 'non registrate';
+      return modal(`<h2>🗓 ${esc(e.titolo)}</h2><p>${per}</p>${chi}
+        <div class="warnbox" style="background:#fff1de;border-color:#f0a24a"><b class="lampo">⚠ Trasferta modificata</b> — le date dell'evento non coincidono più con la trasferta in Nova.
+        <table class="small" style="margin-top:8px"><tr><td class="mut">Quando le hai abbinate</td><td>${ack}</td></tr><tr><td class="mut">Evento ora</td><td><b>${fData(e.inizio)} → ${fData(e.fine)}</b></td></tr><tr><td class="mut">Trasferta in Nova «${esc(e.giaNome)}»</td><td><b>${fData(t.inizio)} → ${fData(t.fine)}</b>${(t.tecnici || []).length ? ' · ' + esc(t.tecnici.map(nomeTec).join(', ')) : ''}</td></tr></table></div>
+        <p class="small">Allinea la trasferta Nova alle nuove date (o modificala tu come preferisci): quando le date coincidono l'evento torna <b class="okl">✓ associata</b> da solo. Se le date di Nova sono giuste così, puoi segnare la differenza come ok.</p>
+        <div class="mfoot"><button class="btn" data-act="gallinea" data-u="${esc(t.uid)}" data-g="${esc(e.id)}">Allinea Nova alle nuove date</button><button class="btn sec" data-act="tapri" data-u="${esc(t.uid)}">Apri la trasferta</button><button class="btn sec" data-act="gokdiff" data-u="${esc(t.uid)}" data-g="${esc(e.id)}">Segna come ok</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Chiudi</button></div>`);
+    }
     if (e.gia === 'assoc') return modal(`<h2>🗓 ${esc(e.titolo)}</h2><p>${per}</p>${chi}<p><span class="pill g">✓ associata a «${esc(e.giaNome)}»</span></p>
       <div class="mfoot"><button class="btn sec" data-act="tapri" data-u="${esc(e.importata)}">Apri la trasferta</button><button class="btn sec" data-act="gsepara" data-u="${esc(e.importata)}" data-p="${esc(e.prov)}">Separa</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Chiudi</button></div>`);
     if (e.gia === 'sovr') return modal(`<h2>🗓 ${esc(e.titolo)}</h2><p>${per}</p>${chi}
@@ -500,7 +512,19 @@ const azioni = {
       <div class="mfoot"><button class="btn" data-act="gimpok" data-g="${esc(e.id)}">Importa in Nova</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Annulla</button></div>`);
   },
   async gabbina(el) {
-    try { await aj('/api/gcal/abbina', { json: { uid: el.dataset.u, gid: el.dataset.g, prov: ((S.gev || {})[el.dataset.g] || {}).prov } }); chiudi(); await carica(); route(); toast('Abbinata: ora risulta “associata”.'); } catch (x) { toast(x.message, 6000); }
+    try { await aj('/api/gcal/abbina', { json: { uid: el.dataset.u, gid: el.dataset.g, prov: ((S.gev || {})[el.dataset.g] || {}).prov, ginizio: ((S.gev || {})[el.dataset.g] || {}).inizio, gfine: ((S.gev || {})[el.dataset.g] || {}).fine } }); chiudi(); await carica(); route(); toast('Abbinata: ora risulta “associata”.'); } catch (x) { toast(x.message, 6000); }
+  },
+  async gallinea(el) {
+    const e = (S.gev || {})[el.dataset.g], t = e && e.tr; if (!t) return;
+    if (!confirm('Cambiare le date della trasferta «' + nomeTrasf(t) + '» in ' + fData(e.inizio) + ' → ' + fData(e.fine) + '?\nI periodi dei tecnici fuori da queste date vengono accorciati.')) return;
+    try {
+      await aj('/api/assegna', { json: { uid: t.uid, nome: t.nome || '', inizio: e.inizio, fine: e.fine, luogo: t.luogo || '', tecnici: t.tecnici || [], gid: e.id, prov: e.prov } });
+      chiudi(); await carica(); route(); toast('Date allineate: ora risulta “associata”.');
+    } catch (x) { toast(x.message, 6000); }
+  },
+  async gokdiff(el) {
+    const e = (S.gev || {})[el.dataset.g]; if (!e) return;
+    try { await aj('/api/gcal/abbina', { json: { uid: el.dataset.u, gid: e.id, prov: e.prov, ginizio: e.inizio, gfine: e.fine } }); chiudi(); await carica(); route(); toast('Differenza accettata: ora risulta “associata”.'); } catch (x) { toast(x.message, 6000); }
   },
   async gsepara(el) {
     if (!confirm('Separare l\'evento esterno dalla trasferta? La trasferta in Nova non viene toccata.')) return;
