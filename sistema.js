@@ -1,6 +1,6 @@
 'use strict';
 /* Resoconto del sistema Nova: serve per chiedere modifiche a Claude. Aggiornalo quando il sistema cambia. */
-const SISTEMA_VERSIONE = '2026-12-08';
+const SISTEMA_VERSIONE = '2026-12-09';
 const SISTEMA_TESTO = `# Sistema Nova Automation — gestione trasferte e ore tecnici (resoconto per modifiche)
 Versione del resoconto: ${SISTEMA_VERSIONE}. Proprietario: Francesco Oddi (Italia), Nova Automation.
 Regola grafica: tutte le app usano la grafica Nova Automation (logo, sfondo, colori verde/ciano su scuro). Il gestionale da PC ha una veste più "gestionale" (menu laterale, tabelle) ma stessi colori e logo.

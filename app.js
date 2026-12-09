@@ -353,7 +353,7 @@ async function scheda(t) {
   if (S.tab === 'rapporti') {
     c.innerHTML = dati.mesi.length ? dati.mesi.map(m => `<div class="card"><div class="row"><h3 style="margin:0" class="sp">${MESI[+m.k.slice(5) - 1]} ${m.k.slice(0, 4)} ${m.pdf ? '<span class="pill g">inviato</span>' : '<span class="pill w">in compilazione</span>'}</h3>${m.pdf ? bottoniFile(m.pdf.path, m.pdf.name) : ''}</div>
       <div class="row" style="gap:8px;margin-top:10px;justify-content:flex-end">${m.pdf ? `<button class="btn sec sm" data-act="oreriapri" data-u="${esc(t.username)}" data-m="${m.k}" title="Il tecnico può correggere le ore e inviare di nuovo il rapporto">↩ Riapri compilazione</button>` : ''}<button class="btn sec sm" data-act="oreazzera" data-u="${esc(t.username)}" data-m="${m.k}" title="Cancella il mese: il tecnico riparte da zero">🗑 Azzera mese</button></div>
-      ${m.sum ? `<div class="kpi" style="margin:12px 0 0"><div><b>${fh(m.sum.tot / 8)}</b><span>giornate (${fh(m.sum.tot)} h)</span></div><div><b>${fh(m.sum.lav / 8)}</b><span>lavoro + viaggio</span></div>${Object.entries(m.sum.luoghi).map(([l, h]) => `<div><b>${fh(h / 8)}</b><span>${esc(l)}</span></div>`).join('')}</div>` : '<div class="mut small">Dati non disponibili.</div>'}</div>`).join('') : '<div class="card mut">Nessun rapporto presente per questo tecnico.</div>';
+      ${m.sum ? `<div class="kpi" style="margin:12px 0 0"><div><b>${fh(m.sum.tot / 8)}</b><span>giornate (${fh(m.sum.tot)} h)</span></div><div><b>${fh(sumLV(m.sum).lavoro / 8)}</b><span>giornate di lavoro</span></div><div><b>${fh(sumLV(m.sum).viaggio / 8)}</b><span>giornate di viaggio</span></div>${Object.entries(m.sum.luoghiV).map(([l, v]) => `<div><b>${fh((v.lavoro + v.viaggio) / 8)}</b><span>${esc(l)}<br>lav. ${fh(v.lavoro / 8)} · viag. ${fh(v.viaggio / 8)}</span></div>`).join('')}</div>` : '<div class="mut small">Dati non disponibili.</div>'}</div>`).join('') : '<div class="card mut">Nessun rapporto presente per questo tecnico.</div>';
     return;
   }
   if (S.tab === 'saldi') {
@@ -378,12 +378,12 @@ async function scheda(t) {
   for (const m of ms) { for (const [l, v] of Object.entries(m.sum.luoghiV)) { lu[l] = lu[l] || { lavoro: 0, viaggio: 0 }; lu[l].lavoro += v.lavoro; lu[l].viaggio += v.viaggio; } for (const [v, h] of Object.entries(m.sum.altre)) altre[v] = (altre[v] || 0) + h; tot += m.sum.tot; }
   const ordine = ['Ufficio', 'Trasferta Italia', 'Trasferta EU', 'Trasferta Extra EU'], chiavi = [...ordine.filter(k => lu[k]), ...Object.keys(lu).filter(k => !ordine.includes(k))];
   const max = Math.max(1, ...chiavi.map(k => (lu[k].lavoro + lu[k].viaggio) / 8));
-  const lavTot = chiavi.reduce((a, k) => a + lu[k].lavoro + lu[k].viaggio, 0);
+  const lavOre = chiavi.reduce((a, k) => a + lu[k].lavoro, 0), viaOre = chiavi.reduce((a, k) => a + lu[k].viaggio, 0), assOre = Object.values(altre).reduce((a, b) => a + b, 0);
   c.innerHTML = `<div class="card"><div class="row"><h3 class="sp" style="margin:0">Report generale — ${esc(t.name)}</h3><select data-act="anno" style="width:auto"><option value="">Tutti gli anni</option>${anni.map(a => `<option${a === anno ? ' selected' : ''}>${a}</option>`).join('')}</select></div>
     <p class="mut small">Somma dei rapporti mensili inviati su OneDrive (${ms.length} mes${ms.length === 1 ? 'e' : 'i'}). Giornata = 8 ore.${dati.mesi.some(m => !m.pdf) ? ' I mesi ancora in compilazione non sono inclusi.' : ''}</p>
-    <div class="kpi"><div><b>${fh(lavTot / 8)}</b><span>giornate di lavoro</span></div><div><b>${fh(tot / 8)}</b><span>giornate totali</span></div></div>
+    <div class="kpi"><div><b>${fh(lavOre / 8)}</b><span>giornate di lavoro</span></div><div><b>${fh(viaOre / 8)}</b><span>giornate di viaggio</span></div><div><b>${fh(assOre / 8)}</b><span>assenze (ferie, permessi…)</span></div><div><b>${fh(tot / 8)}</b><span>giornate totali</span></div></div>
     <table><tr><th>Destinazione</th><th>Lavoro (gg)</th><th>Viaggio (gg)</th><th>Totale (gg)</th></tr>${chiavi.map(k => `<tr><td><b>${esc(k)}</b></td><td>${fh(lu[k].lavoro / 8)}</td><td>${fh(lu[k].viaggio / 8)}</td><td><b>${fh((lu[k].lavoro + lu[k].viaggio) / 8)}</b></td></tr>`).join('') || '<tr><td colspan=4 class="mut">Nessun dato.</td></tr>'}</table>
-    <div class="bars" style="margin-top:14px">${chiavi.map(k => `<div class="r"><span>${esc(k)}</span><i style="width:${Math.round((lu[k].lavoro + lu[k].viaggio) / 8 / max * 340)}px"></i><b>${fh((lu[k].lavoro + lu[k].viaggio) / 8)} gg</b></div>`).join('')}</div>
+    <div class="bars" style="margin-top:14px"><div class="r" style="font-size:12px"><span></span><i style="width:14px;height:10px"></i>&nbsp;lavoro&nbsp;&nbsp;<i class="v" style="width:14px;height:10px"></i>&nbsp;viaggio</div>${chiavi.map(k => `<div class="r"><span>${esc(k)}</span><i style="width:${Math.round(lu[k].lavoro / 8 / max * 340)}px"></i><i class="v" style="width:${Math.round(lu[k].viaggio / 8 / max * 340)}px"></i><b>${fh(lu[k].lavoro / 8)} + ${fh(lu[k].viaggio / 8)} gg</b></div>`).join('')}</div>
     ${Object.keys(altre).length ? `<h3 style="margin-top:18px">Assenze</h3><table>${Object.entries(altre).map(([v, h]) => `<tr><td>${esc(v)}</td><td>${fh(h)} h · ${fh(h / 8)} gg</td></tr>`).join('')}</table>` : ''}</div>`;
 }
 // PDF mensili: Report Mensili/<AAAA-MM Mese>/Ore_<Nome>_<Mese>_<anno>.pdf (+ vecchia posizione Tecnici/<Nome>/Ore mensili)
@@ -394,6 +394,7 @@ async function pdfMensili(t, vecchi) {
   for (const l of liste) for (const i of l) if (!i.dir && i.name.startsWith(pre)) out.push(i);
   return out;
 }
+const sumLV = sm => { let lavoro = 0, viaggio = 0; for (const v of Object.values(sm.luoghiV)) { lavoro += v.lavoro; viaggio += v.viaggio; } return { lavoro, viaggio }; };
 const CACHE_RAPP = {};
 async function rapportiTec(t) {
   const dir = t.cartella + '/Ore mensili';
