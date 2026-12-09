@@ -299,6 +299,7 @@ async function scheda(t) {
   if (dati.err) { c.innerHTML = `<div class="card err">${esc(dati.err)}</div>`; return; }
   if (S.tab === 'rapporti') {
     c.innerHTML = dati.mesi.length ? dati.mesi.map(m => `<div class="card"><div class="row"><h3 style="margin:0" class="sp">${MESI[+m.k.slice(5) - 1]} ${m.k.slice(0, 4)} ${m.pdf ? '<span class="pill g">inviato</span>' : '<span class="pill w">in compilazione</span>'}</h3>${m.pdf ? bottoniFile(m.pdf.path, m.pdf.name) : ''}</div>
+      <div class="row" style="gap:8px;margin-top:10px;justify-content:flex-end">${m.pdf ? `<button class="btn sec sm" data-act="oreriapri" data-u="${esc(t.username)}" data-m="${m.k}" title="Il tecnico può correggere le ore e inviare di nuovo il rapporto">↩ Riapri compilazione</button>` : ''}<button class="btn sec sm" data-act="oreazzera" data-u="${esc(t.username)}" data-m="${m.k}" title="Cancella il mese: il tecnico riparte da zero">🗑 Azzera mese</button></div>
       ${m.sum ? `<div class="kpi" style="margin:12px 0 0"><div><b>${fh(m.sum.tot / 8)}</b><span>giornate (${fh(m.sum.tot)} h)</span></div><div><b>${fh(m.sum.lav / 8)}</b><span>lavoro + viaggio</span></div>${Object.entries(m.sum.luoghi).map(([l, h]) => `<div><b>${fh(h / 8)}</b><span>${esc(l)}</span></div>`).join('')}</div>` : '<div class="mut small">Dati non disponibili.</div>'}</div>`).join('') : '<div class="card mut">Nessun rapporto presente per questo tecnico.</div>';
     return;
   }
@@ -448,6 +449,18 @@ const azioni = {
   tecnuovo() { modal(`<h2>Nuovo tecnico</h2><label class="f"><span>Nome e cognome</span><input type="text" id="n_nome" placeholder="es. Mario Rossi" autofocus></label><p class="mut small">Utente e PIN vengono creati da soli. Il PIN lo vedi una volta sola: consegnalo al tecnico.</p><div class="mfoot"><button class="btn sec" data-act="chiudi">Annulla</button><button class="btn" data-act="tecok">Crea tecnico</button></div>`); $('#n_nome').addEventListener('keydown', e => { if (e.key === 'Enter') azioni.tecok(); }); },
   async tecok() { const n = $('#n_nome').value.trim(); if (!/\s/.test(n)) return toast('Scrivi nome e cognome.'); try { const r = await aj('/api/tecnici/add', { json: { nome: n } }); S.tecSel = r.username; await carica(); mostraAccesso(r); route(); } catch (e) { toast(e.message, 5000); } },
   async tecpin(el) { if (!confirm('Generare un nuovo PIN? Quello vecchio smette di funzionare.')) return; try { mostraAccesso(await aj('/api/tecnici/pin', { json: { username: el.dataset.u } })); } catch (e) { toast(e.message, 5000); } },
+  async oreriapri(el) {
+    const n = nomeTec(el.dataset.u), m = el.dataset.m, mn = MESI[+m.slice(5) - 1] + ' ' + m.slice(0, 4);
+    if (!confirm(`Riaprire ${mn} di ${n}?\n\nIl rapporto già inviato viene tolto dalle cartelle (finisce nel cestino di SharePoint). Le ore compilate restano: il tecnico le corregge e reinvia il rapporto. Riceve una notifica.`)) return;
+    const r = await aj('/api/ore/riapri', { json: { username: el.dataset.u, mese: m } }); delete CACHE_RAPP[el.dataset.u];
+    toast(`${mn} riaperto per ${n}.`); return scheda(S.tec.find(x => x.username === S.tecSel));
+  },
+  async oreazzera(el) {
+    const n = nomeTec(el.dataset.u), m = el.dataset.m, mn = MESI[+m.slice(5) - 1] + ' ' + m.slice(0, 4);
+    if (!confirm(`Azzerare ${mn} di ${n}?\n\nVengono cancellati le ore e il rapporto del mese (finiscono nel cestino di SharePoint) e il tecnico riparte da zero. Le statistiche non lo contano più. Riceve una notifica.`)) return;
+    await aj('/api/ore/riapri', { json: { username: el.dataset.u, mese: m, azzera: true } }); delete CACHE_RAPP[el.dataset.u];
+    toast(`${mn} azzerato per ${n}.`); return scheda(S.tec.find(x => x.username === S.tecSel));
+  },
   async tecrim(el) { const n = nomeTec(el.dataset.u); if (!confirm(`Rimuovere ${n}? Non potrà più entrare; i suoi file su OneDrive restano.`)) return; try { await aj('/api/tecnici/remove', { json: { username: el.dataset.u } }); S.tecSel = ''; await carica(); route(); toast(n + ' rimosso.'); } catch (e) { toast(e.message, 5000); } },
   async copiacred(el) { toast(await copiaTesto(window.CRED) ? 'Copiato negli appunti.' : 'Copia non riuscita: seleziona il testo.'); },
   agoto(el) { S.arch = el.dataset.p; S.archQ = ''; return pArch(); },
