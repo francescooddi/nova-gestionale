@@ -90,3 +90,5 @@ a.btn{text-decoration:none;display:inline-block}
 .bar.gbar.ovl{background:#9aa4ab!important;color:#fff;cursor:pointer}.bar.gbar.assoc{background:#f3e3bd;color:#5a4300;text-shadow:none}.bar.gbar.assoc.outlook{background:#cfe1f4;color:#12365c}
 .lamp{color:#ff2d2d;animation:lamp 1s ease-in-out infinite;font-weight:800}@keyframes lamp{50%{opacity:.2}}.bar.gbar .lamp{background:#fff;border-radius:4px;padding:0 5px;text-shadow:none;font-size:11px}
 .okl{color:#157a15;font-weight:800}.bar.gbar .okl{background:#e3f7e3;border-radius:4px;padding:0 5px;text-shadow:none;font-size:11px}
+
+input.mask{-webkit-text-security:disc;text-security:disc}
