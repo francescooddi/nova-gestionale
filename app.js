@@ -207,7 +207,7 @@ async function gcalGrid(y, m, prov) {
   for (const e of r.eventi) {                                                   // assoc = abbinato a una trasferta Nova; sovr = si sovrappone a trasferte Nova non abbinate
     if (e.importata) { e.gia = 'assoc'; e.giaNome = nomeTrasf(S.tr.find(t => t.uid === e.importata) || {}); continue; }
     const ne = norm(e.titolo);
-    e.cands = S.tr.filter(t => !t.gid && t.inizio <= e.fine && t.fine >= e.inizio && ((t.inizio === e.inizio && t.fine === e.fine) || simili(ne, norm(nomeTrasf(t))) || (e.tec || []).some(u => (t.tecnici || []).includes(u))))
+    e.cands = S.tr.filter(t => !(t.ext && t.ext[e.prov]) && t.inizio <= e.fine && t.fine >= e.inizio && ((t.inizio === e.inizio && t.fine === e.fine) || simili(ne, norm(nomeTrasf(t))) || (e.tec || []).some(u => (t.tecnici || []).includes(u))))
       .sort((p, q) => ((q.inizio === e.inizio && q.fine === e.fine) - (p.inizio === e.inizio && p.fine === e.fine)) || (simili(ne, norm(nomeTrasf(q))) - simili(ne, norm(nomeTrasf(p)))));
     if (e.cands.length) e.gia = 'sovr';
   }
@@ -489,7 +489,7 @@ const azioni = {
     const e = (S.gev || {})[el.dataset.g]; if (!e) return;
     const per = `Dal <b>${fData(e.inizio)}</b> al <b>${fData(e.fine)}</b>${e.luogo ? ' · ' + esc(e.luogo) : ''}`, chi = `<p class="mut small">Presente nei calendari: ${esc(e.cal.join(', '))}</p>`;
     if (e.gia === 'assoc') return modal(`<h2>🗓 ${esc(e.titolo)}</h2><p>${per}</p>${chi}<p><span class="pill g">✓ associata a «${esc(e.giaNome)}»</span></p>
-      <div class="mfoot"><button class="btn sec" data-act="tapri" data-u="${esc(e.importata)}">Apri la trasferta</button><button class="btn sec" data-act="gsepara" data-u="${esc(e.importata)}">Separa</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Chiudi</button></div>`);
+      <div class="mfoot"><button class="btn sec" data-act="tapri" data-u="${esc(e.importata)}">Apri la trasferta</button><button class="btn sec" data-act="gsepara" data-u="${esc(e.importata)}" data-p="${esc(e.prov)}">Separa</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Chiudi</button></div>`);
     if (e.gia === 'sovr') return modal(`<h2>🗓 ${esc(e.titolo)}</h2><p>${per}</p>${chi}
       <div class="warnbox"><b class="lamp">⚠ Si sovrappone a ${e.cands.length === 1 ? 'questa trasferta' : 'queste trasferte'} già in Nova:</b>
       ${e.cands.map(t => `<div class="row" style="gap:8px;margin:6px 0"><div class="sp"><b>${esc(nomeTrasf(t))}</b><br><span class="small mut">${fData(t.inizio)} → ${fData(t.fine)}${(t.tecnici || []).length ? ' · ' + esc(t.tecnici.map(nomeTec).join(', ')) : ' · senza tecnico'}</span></div><button class="btn sm" data-act="gabbina" data-u="${esc(t.uid)}" data-g="${esc(e.id)}">✔ Abbina</button><button class="btn sec sm" data-act="tapri" data-u="${esc(t.uid)}">Apri</button></div>`).join('')}</div>
@@ -500,15 +500,15 @@ const azioni = {
       <div class="mfoot"><button class="btn" data-act="gimpok" data-g="${esc(e.id)}">Importa in Nova</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Annulla</button></div>`);
   },
   async gabbina(el) {
-    try { await aj('/api/gcal/abbina', { json: { uid: el.dataset.u, gid: el.dataset.g } }); chiudi(); await carica(); route(); toast('Abbinata: ora risulta “associata”.'); } catch (x) { toast(x.message, 6000); }
+    try { await aj('/api/gcal/abbina', { json: { uid: el.dataset.u, gid: el.dataset.g, prov: ((S.gev || {})[el.dataset.g] || {}).prov } }); chiudi(); await carica(); route(); toast('Abbinata: ora risulta “associata”.'); } catch (x) { toast(x.message, 6000); }
   },
   async gsepara(el) {
     if (!confirm('Separare l\'evento esterno dalla trasferta? La trasferta in Nova non viene toccata.')) return;
-    try { await aj('/api/gcal/separa', { json: { uid: el.dataset.u } }); chiudi(); await carica(); route(); toast('Separata.'); } catch (x) { toast(x.message, 6000); }
+    try { await aj('/api/gcal/separa', { json: { uid: el.dataset.u, prov: el.dataset.p } }); chiudi(); await carica(); route(); toast('Separata.'); } catch (x) { toast(x.message, 6000); }
   },
   async gimpok(el) {
     const e = (S.gev || {})[el.dataset.g]; if (!e) return;
-    try { await aj('/api/assegna', { json: { nome: e.titolo, inizio: e.inizio, fine: e.fine, luogo: e.luogo, tecnici: (e.tec || []).filter(u => S.tec.some(t => t.username === u)), gid: e.id } }); chiudi(); await carica(); route(); toast((e.tec || []).length ? 'Importata e assegnata.' : 'Importata: trasferta non assegnata.'); } catch (x) { toast(x.message, 6000); }
+    try { await aj('/api/assegna', { json: { nome: e.titolo, inizio: e.inizio, fine: e.fine, luogo: e.luogo, tecnici: (e.tec || []).filter(u => S.tec.some(t => t.username === u)), gid: e.id, prov: e.prov } }); chiudi(); await carica(); route(); toast((e.tec || []).length ? 'Importata e assegnata.' : 'Importata: trasferta non assegnata.'); } catch (x) { toast(x.message, 6000); }
   },
   gmostra(el) { const i = document.getElementById(el.dataset.t), on = el.checked; if (i) i.classList.toggle('mask', !on); setTimeout(() => { el.checked = on; }); },       // il gestore dei clic fa preventDefault: rimetto lo stato scelto
   gcnuovo() {
