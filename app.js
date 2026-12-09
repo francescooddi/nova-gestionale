@@ -207,6 +207,7 @@ function formTrasf(b) {
       <label class="row"><input type="radio" name="cm" value="auto" ${b.mode === 'auto' ? 'checked' : ''}> Crea automatica: Trasferte / anno / mese / nome</label>
       <label class="row"><input type="radio" name="cm" value="scelta" ${b.mode === 'scelta' ? 'checked' : ''}> Scegli su OneDrive ${b.mode === 'scelta' && b.cartella ? `<code>${esc(b.cartella)}</code>` : ''} <button class="btn sec sm" data-act="tpick">Sfoglia…</button></label>
     </div>
+    ${!nuova && b.cartella ? `<div style="margin:8px 0 0;padding:8px 10px;border:1px solid #ff4d4d55;border-radius:8px"><label class="row"><input type="checkbox" id="t_delcart"> <span>Se elimini la trasferta, <b>elimina anche la cartella su OneDrive</b> <code>${esc(b.cartella)}</code> con tutto ciò che contiene (va nel cestino di SharePoint, recuperabile per circa 93 giorni)</span></label></div>` : ''}
     <div class="mfoot">${nuova ? '' : '<button class="btn red" data-act="tdel">Elimina</button>'}<span class="sp"></span><button class="btn sec" data-act="chiudi">Annulla</button><button class="btn" data-act="tsalva">${nuova ? 'Crea trasferta' : 'Salva'}</button></div>`);
   window.BOZ = b;
   // le date dei tecnici seguono quelle della trasferta finché non le cambi a mano
@@ -444,7 +445,12 @@ const azioni = {
     sceglieCartella({ base: 'Trasferte', titolo: 'Cartella della trasferta su OneDrive', minDepth: 2, daDove: 'Trasferte/' + pD(b.fine).getFullYear(), ritorna: p => { if (p) { b.cartella = p; b.mode = 'scelta'; } formTrasf(b); } });
   },
   tsalva: salvaTrasf,
-  async tdel() { const b = leggiForm(); if (!confirm('Eliminare la trasferta? Sparisce dalle app; la cartella e i file su OneDrive restano.')) return; try { await aj('/api/trasferte/remove', { json: { uid: b.uid } }); chiudi(); await carica(); route(); toast('Trasferta eliminata.'); } catch (e) { toast(e.message, 5000); } },
+  async tdel() {
+    const b = leggiForm(), cc = !!(document.getElementById('t_delcart') || {}).checked;
+    if (!confirm('Eliminare la trasferta? Sparisce dalle app.' + (cc ? '' : ' La cartella e i file su OneDrive restano.'))) return;
+    if (cc && !confirm('ATTENZIONE: verrà eliminata anche la cartella su OneDrive:\n' + b.cartella + '\ncon TUTTI i file dentro (finisce nel cestino di SharePoint).\n\nConfermi?')) return;
+    try { const r = await aj('/api/trasferte/remove', { json: { uid: b.uid, cartella: cc } }); chiudi(); await carica(); route(); toast('Trasferta eliminata.' + (cc && r && r.cartella ? ' Cartella: ' + r.cartella + '.' : ''), 5000); } catch (e) { toast(e.message, 6000); }
+  },
   logrel() { return pLog(); },
   tecsel(el) { S.tecSel = el.dataset.u; S.tab = 'rapporti'; return pTec(); },
   tab(el) { S.tab = el.dataset.k; return scheda(S.tec.find(x => x.username === S.tecSel)); },

@@ -21,6 +21,7 @@ Regola grafica: tutte le app usano la grafica Nova Automation (logo, sfondo, col
 ## 3. Trasferte
 - Campi: uid, nome (facoltativo: senza nome compare "Trasferta dal gg/mm al gg/mm"), inizio, fine, luogo, tecnici[], cartella (percorso Trasferte/anno/mese/nome oppure vuota = "da associare").
 - API: POST /api/assegna {uid,nome,inizio,fine,luogo,tecnici,cartella?} (cartella: 'auto' | 'Trasferte/…' | '' | assente = invariata); GET /api/trasferte?tutte=1; POST /api/trasferte/remove {uid}.
+- Eliminando una trasferta dal gestionale si può spuntare "elimina anche la cartella su OneDrive" (doppia conferma): la cartella va nel cestino di SharePoint (recuperabile ~93 giorni). Il Worker la rifiuta se un'altra trasferta usa la stessa cartella o se è troppo in alto (es. solo Trasferte/2026). Resta annotato nel registro accessi.
 - Modifica/riassegnazione/eliminazione ha effetto immediato nelle app tecnico (che si sincronizzano e avvisano). Avvisi "cartella non associata" in app titolare, gestionale e app tecnico: l'app tecnico tiene tutto nel telefono finché la cartella non è associata, poi carica.
 - Le trasferte revocate sparite dal server non si sincronizzano più; i dati locali restano nel telefono.
 
