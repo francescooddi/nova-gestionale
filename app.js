@@ -251,7 +251,7 @@ async function pTrasf() {
   $('#view').innerHTML = `<div class="card"><table><tr><th>Periodo</th><th>Trasferta</th><th>Luogo</th><th>Tecnici</th><th>Cartella</th></tr>
     ${l.map(t => `<tr class="cl" data-act="tapri" data-u="${esc(t.uid)}"><td>${fData(t.inizio)} → ${fData(t.fine)}</td><td><b>${esc(nomeTrasf(t))}</b></td><td>${esc(t.luogo || '')}</td>
       <td>${t.tecnici.map(u => `<span class="pill" style="background:${colTec(u)};color:#fff">${esc(nomeTec(u))}${testoPer(t, u)}</span>`).join(' ') || '<span class="mut">—</span>'}</td>
-      <td>${t.cartella ? `<span class="small">${esc(t.cartella.replace(/^Trasferte\//, ''))}</span>` : '<span class="pill w">⚠ non associata</span>'}</td></tr>`).join('') || '<tr><td colspan=5 class="mut">Nessuna trasferta.</td></tr>'}</table></div>`;
+      <td>${t.cartella ? `<span class="small">${esc(t.cartella.replace(/^Trasferte\//, ''))}</span>` : '<span class="pill w">⚠ cartella non associata</span>'}</td></tr>`).join('') || '<tr><td colspan=5 class="mut">Nessuna trasferta.</td></tr>'}</table></div>`;
 }
 
 // ---------- file: apri / scarica / copie ----------
@@ -291,7 +291,7 @@ async function scheda(t) {
   const c = $('#tabc');
   if (S.tab === 'trasf') {
     const l = S.tr.filter(x => x.tecnici.includes(t.username)).sort((a, b) => a.inizio < b.inizio ? 1 : -1);
-    c.innerHTML = `<div class="card"><table><tr><th>Periodo</th><th>Trasferta</th><th>Luogo</th><th></th></tr>${l.map(x => `<tr><td>${fData(x.inizio)} → ${fData(x.fine)}</td><td>${esc(nomeTrasf(x))}</td><td>${esc(x.luogo || '')}</td><td>${x.cartella ? `<button class="btn sec sm" data-act="vaicart" data-p="${esc(x.cartella)}">Apri cartella</button>` : '<span class="pill w">⚠ non associata</span>'}</td></tr>`).join('') || '<tr><td colspan=4 class="mut">Nessuna trasferta assegnata.</td></tr>'}</table></div>`;
+    c.innerHTML = `<div class="card"><table><tr><th>Periodo</th><th>Trasferta</th><th>Luogo</th><th>Cartella OneDrive</th></tr>${l.map(x => `<tr><td>${fData(x.inizio)} → ${fData(x.fine)}</td><td>${esc(nomeTrasf(x))}</td><td>${esc(x.luogo || '')}</td><td>${x.cartella ? `<button class="btn sec sm" data-act="vaicart" data-p="${esc(x.cartella)}">Apri cartella</button>` : '<span class="pill w">⚠ cartella non associata</span>'}</td></tr>`).join('') || '<tr><td colspan=4 class="mut">Nessuna trasferta assegnata.</td></tr>'}</table></div>`;
     return;
   }
   const dati = await rapportiTec(t);
