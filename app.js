@@ -2,8 +2,13 @@
 /* Nova Gestionale (PC) — parla solo col Worker Nova. */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const g = k => { try { return localStorage.getItem('gest_' + k) || ''; } catch { return ''; } };
-const sv = (k, v) => { try { v ? localStorage.setItem('gest_' + k, v) : localStorage.removeItem('gest_' + k); } catch {} };
+// l'accesso (token, utente, ultima attività) sta solo nella scheda: chiudendo scheda, finestra o browser sparisce e al riavvio si rifà il login.
+// L'indirizzo del server e l'ultimo utente restano memorizzati per comodità.
+const SESS = new Set(['key', 'user', 'act']), IDLE_MS = 60 * 60 * 1000;   // inattività massima: 1 ora
+const stor = k => SESS.has(k) ? sessionStorage : localStorage;
+const g = k => { try { return stor(k).getItem('gest_' + k) || ''; } catch { return ''; } };
+const sv = (k, v) => { try { v ? stor(k).setItem('gest_' + k, v) : stor(k).removeItem('gest_' + k); } catch {} };
+try { for (const k of ['key', 'user']) localStorage.removeItem('gest_' + k); } catch {}      // l'accesso lasciato dalle versioni precedenti non vale più
 const pad = n => String(n).padStart(2, '0');
 const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const pD = x => { const [y, m, d] = x.split('-').map(Number); return new Date(y, m - 1, d); };
@@ -87,7 +92,7 @@ async function login() {
     const r = await fetch(u + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: $('#l_user').value.trim(), pin: $('#l_pin').value }) });
     const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Errore ' + r.status);
     if (j.user.role !== 'titolare' && !j.user.admin) throw new Error('Questo gestionale è riservato al titolare e agli amministratori.');
-    sv('key', j.token); sv('user', JSON.stringify(j.user)); sv('lastuser', $('#l_user').value.trim()); avvio();
+    sv('key', j.token); sv('user', JSON.stringify(j.user)); sv('act', String(Date.now())); sv('lastuser', $('#l_user').value.trim()); avvio();
   } catch (e) { schermataLogin(e.message === 'Failed to fetch' ? 'Server non raggiungibile: controlla l\'indirizzo.' : e.message); }
 }
 async function avvio() {
@@ -98,7 +103,21 @@ async function avvio() {
   try { await carica(); } catch (e) { toast(e.message, 6000); }
   route();
 }
-$('#logout').onclick = async () => { try { await api('/api/logout', { method: 'POST' }); } catch {} sv('key', ''); sv('user', ''); schermataLogin(); };
+async function esci(msg = '') {
+  const era = !!g('key');
+  try { if (era) await api('/api/logout', { method: 'POST', timeout: 4000 }); } catch {}
+  sv('key', ''); sv('user', ''); sv('act', ''); { const m = $('#modal'); if (m) m.hidden = true; }
+  schermataLogin(msg);
+}
+$('#logout').onclick = () => esci('Uscita eseguita.');
+// inattività: dopo 1 ora senza usare il gestionale si esce da soli (controllo anche al ritorno sulla scheda, ad es. dopo la sospensione del PC)
+let ultimoAtt = 0;
+const attivita = () => { const n = Date.now(); if (n - ultimoAtt > 5000 && g('key')) { ultimoAtt = n; sv('act', String(n)); } };
+['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart', 'click'].forEach(e => window.addEventListener(e, attivita, { passive: true, capture: true }));
+function controllaInattivita() { if (!g('key')) return; const a = +g('act') || 0; if (a && Date.now() - a > IDLE_MS) esci('Sessione terminata: nessuna attività per 1 ora. Accedi di nuovo.'); }
+setInterval(controllaInattivita, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) controllaInattivita(); });
+window.addEventListener('focus', controllaInattivita);
 
 // ---------- navigazione ----------
 const VOCI = [['cal', '📅', 'Calendario'], ['trasf', '🧳', 'Trasferte'], ['tec', '👷', 'Tecnici'], ['arch', '🗂', 'Archivio OneDrive'], ['imp', '⚙️', 'Impostazioni']];
@@ -108,7 +127,7 @@ function route() {
   ({ cal: pCal, trasf: pTrasf, tec: pTec, arch: pArch, imp: pImp })[pag]().catch(e => { $('#view').innerHTML = `<div class="card err">${esc(e.message)}</div>`; });
 }
 window.addEventListener('hashchange', route);
-const intest = (titolo, extra = '') => { $('#top').innerHTML = `<h1>${titolo}</h1>${extra}`; };
+const intest = (titolo, extra = '') => { $('#top').innerHTML = `<h1>${titolo}</h1>${extra}<button class="btn sec" id="esci2" title="Esci dal gestionale">⏻ Esci</button>`; $('#esci2').onclick = () => esci('Uscita eseguita.'); };
 
 // ---------- presenza dei tecnici e sovrapposizioni ----------
 const perDi = (t, u) => (t.periodi && t.periodi[u]) || { dal: t.inizio, al: t.fine };
@@ -172,8 +191,8 @@ function formTrasf(b) {
     <div class="grid2"><label class="f"><span>Luogo</span><input type="text" id="t_l" value="${esc(b.luogo)}" placeholder="es. Lione"></label><label class="f"><span>Nome (facoltativo)</span><input type="text" id="t_n" value="${esc(b.nome)}" placeholder="es. Fosber Francia"></label></div>
     <label class="f"><span>Tecnici assegnati</span></label>
     <div class="chips" style="margin:-6px 0 14px">${S.tec.map(t => `<span class="chip${b.tecnici.includes(t.username) ? ' on' : ''}" style="--c:${colTec(t.username)}" data-act="ttog" data-u="${esc(t.username)}">${esc(t.name)}</span>`).join('') || '<span class="mut">Nessun tecnico</span>'}</div>
-    ${b.tecnici.length ? `<label class="f"><span>Presenza di ciascun tecnico <small class="mut">— lascia vuoto se c'è per tutta la trasferta; compila "dal" se arriva dopo e/o "al" se parte prima</small></span></label>
-    <div style="margin:-6px 0 14px">${b.tecnici.map(u => { const p = (b.periodi || {})[u] || {}; return `<div class="row" style="gap:8px;margin:4px 0"><span style="width:190px;color:${colTec(u)};font-weight:600">${esc(nomeTec(u))}</span>dal <input type="date" class="pp" data-u="${esc(u)}" data-k="dal" value="${esc(p.dal || '')}"> al <input type="date" class="pp" data-u="${esc(u)}" data-k="al" value="${esc(p.al || '')}"></div>`; }).join('')}</div>` : ''}
+    ${b.tecnici.length ? `<label class="f"><span>Presenza di ciascun tecnico <small class="mut">— di partenza hanno le date della trasferta: cambia "dal" se arriva dopo e/o "al" se parte prima</small></span></label>
+    <div style="margin:-6px 0 14px">${b.tecnici.map(u => { const p = (b.periodi || {})[u] || {}; return `<div class="row" style="gap:8px;margin:4px 0"><span style="width:190px;color:${colTec(u)};font-weight:600">${esc(nomeTec(u))}</span>dal <input type="date" class="pp" data-u="${esc(u)}" data-k="dal" value="${esc(p.dal || b.inizio)}"> al <input type="date" class="pp" data-u="${esc(u)}" data-k="al" value="${esc(p.al || b.fine)}"></div>`; }).join('')}</div>` : ''}
     <label class="f"><span>Cartella su OneDrive</span></label>
     <div style="margin:-6px 0 4px">
       ${!nuova && b.cartella ? `<label class="row"><input type="radio" name="cm" value="resta" ${b.mode === 'resta' ? 'checked' : ''}> Resta: <code>${esc(b.cartella)}</code></label>` : ''}
@@ -183,10 +202,15 @@ function formTrasf(b) {
     </div>
     <div class="mfoot">${nuova ? '' : '<button class="btn red" data-act="tdel">Elimina</button>'}<span class="sp"></span><button class="btn sec" data-act="chiudi">Annulla</button><button class="btn" data-act="tsalva">${nuova ? 'Crea trasferta' : 'Salva'}</button></div>`);
   window.BOZ = b;
+  // le date dei tecnici seguono quelle della trasferta finché non le cambi a mano
+  const ti = $('#t_i'), tf = $('#t_f');
+  document.querySelectorAll('.pp').forEach(e => { if (e.value !== (e.dataset.k === 'dal' ? b.inizio : b.fine)) e.dataset.t = '1'; e.addEventListener('input', () => { e.dataset.t = '1'; }); });
+  if (ti) ti.addEventListener('change', () => document.querySelectorAll('.pp[data-k=dal]').forEach(e => { if (!e.dataset.t) e.value = ti.value; }));
+  if (tf) tf.addEventListener('change', () => document.querySelectorAll('.pp[data-k=al]').forEach(e => { if (!e.dataset.t) e.value = tf.value; }));
 }
 function leggiForm() {
   const b = window.BOZ; b.inizio = $('#t_i').value; b.fine = $('#t_f').value; b.luogo = $('#t_l').value.trim(); b.nome = $('#t_n').value.trim();
-  b.periodi = {}; for (const e of document.querySelectorAll('.pp')) { const u = e.dataset.u; if (!e.value) continue; (b.periodi[u] = b.periodi[u] || {})[e.dataset.k] = e.value; }
+  b.periodi = {}; for (const e of document.querySelectorAll('.pp')) { const u = e.dataset.u; if (!e.value || e.value === (e.dataset.k === 'dal' ? b.inizio : b.fine)) continue; (b.periodi[u] = b.periodi[u] || {})[e.dataset.k] = e.value; }
   for (const u of Object.keys(b.periodi)) b.periodi[u] = { dal: b.periodi[u].dal || b.inizio, al: b.periodi[u].al || b.fine };
   const r = document.querySelector('input[name=cm]:checked'); if (r) b.mode = r.value; return b;
 }

@@ -31,6 +31,12 @@ Regola grafica: tutte le app usano la grafica Nova Automation (logo, sfondo, col
 ## 3c. Rapporto ore della trasferta (Fosber): dati dalla cartella
 - Il nome della cartella assegnata dal titolare ha la forma BES 26 50960_CLIENTE_[STATO]_Referente. L'app tecnici precompila Customer (cliente), Contact (referente) e N. BES; lo stato si ignora (il tipo di trasferta lo sceglie il tecnico a mano). I campi restano modificabili: ciò che il tecnico cambia non viene più sovrascritto. Se il nome non segue lo schema non si precompila nulla. Codice: datiCartella() in ore.js dell'app tecnici.
 
+## 3d. Cartelle e nomi: solo titolare/amministratore
+- Il tecnico non crea cartelle né cambia i nomi delle trasferte. Il server (Worker) lo impone: /api/mkdir e /api/upload per un tecnico non admin accettano solo le cartelle già previste (cartella della trasferta assegnata e la sottocartella "scontrini", la sua cartella in Tecnici NovaApp e "Ore mensili", il mese in Report Mensili); /api/rename e /api/assegna sono solo del titolare/admin. Nell'app tecnici sono stati tolti anche il rinomina e la creazione cartelle del vecchio collegamento diretto a OneDrive (disattivato).
+
+## 3e. Accesso del gestionale
+- Token e utente stanno in sessionStorage (solo nella scheda): chiudendo scheda, finestra o browser l'accesso sparisce. Dopo 1 ora senza attività (mouse, tastiera, scroll, tocco; costante IDLE_MS in app.js) il gestionale esce da solo, anche al ritorno sulla scheda dopo la sospensione del PC. Tasto "Esci" nella barra laterale e in alto a destra: revoca il token sul server.
+
 ## 4. Ore mensili (app tecnico)
 - Posizione dei file (dal 9/12/2026): il PDF mensile va in **Report Mensili/<AAAA-MM Mese>/Ore_<Nome>_<Mese>_<anno>.pdf** (raccolta SharePoint di Nova, accanto a "Tecnici NovaApp"; il tecnico può solo depositarvi il proprio PDF, non leggere); il JSON "Ore_AAAA-MM.json" resta in Tecnici NovaApp/<Nome>/Ore mensili. Gestionale e app titolare leggono i PDF dalla nuova cartella e, per i vecchi, anche da Ore mensili. Nome configurabile con lib_report.
 - Righe: data + voce (Lavoro, Viaggio, Ferie, Malattia, Hr di permesso, Riposo Compensativo) + luogo (Ufficio, Trasferta Italia, Trasferta EU, Trasferta Extra EU; obbligatorio per Lavoro/Viaggio) + ore. 1 giornata = 8 ore. Pulsante "Porta le ore delle trasferte" importa le ore dal mese mostrato usando il tipo di trasferta (Ufficio/Italia/EU/Extra EU).
