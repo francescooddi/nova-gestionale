@@ -159,7 +159,7 @@ const testoPer = (t, u) => { const p = t.periodi && t.periodi[u]; return p ? ` <
 // ---------- calendario ----------
 async function pCal() {
   const y = S.mese.getFullYear(), m = S.mese.getMonth();
-  intest(`${MESI[m]} ${y}`, `<button class="btn sec" data-act="cprev">◀</button><button class="btn sec" data-act="coggi">Oggi</button><button class="btn sec" data-act="cnext">▶</button><button class="btn" data-act="tnuova">+ Nuova trasferta</button>`);
+  intest(`${MESI[m]} ${y}`, `<button class="btn sec" data-act="cprev">◀</button><button class="btn sec" data-act="coggi">Oggi</button><button class="btn sec" data-act="cnext">▶</button><button class="btn sec" data-act="gsplit">${S.split ? '✕ Chiudi Google' : '🗓 Affianca Google'}</button><button class="btn" data-act="tnuova">+ Nuova trasferta</button>`);
   const primo = new Date(y, m, 1), inizio = new Date(y, m, 1 - ((primo.getDay() + 6) % 7)), ultimoG = iso(new Date(y, m + 1, 0)), oggi = iso(new Date());
   let h = '', d0 = inizio; const CONF = conflitti();
   while (iso(d0) <= ultimoG) {
@@ -183,9 +183,32 @@ async function pCal() {
     d0 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 7);
   }
   const senzaCart = S.tr.filter(t => !t.cartella).length, vis = CONF.filter(c => c.dal <= ultimoG && c.al >= iso(primo));
-  $('#view').innerHTML = `<div class="leg">${S.tec.map(t => `<span><i class="dot" style="background:${colTec(t.username)}"></i>${esc(t.name)}</span>`).join('') || '<span class="mut">Nessun tecnico: aggiungili dalla pagina Tecnici.</span>'}<span><i class="dot" style="background:repeating-linear-gradient(45deg,#8a949c,#8a949c 3px,#aab3ba 3px,#aab3ba 6px)"></i>senza tecnico</span><span class="mut">⚠ cartella non associata${senzaCart ? ` (${senzaCart})` : ''}</span></div>
+  const novaH = `<div class="leg">${S.tec.map(t => `<span><i class="dot" style="background:${colTec(t.username)}"></i>${esc(t.name)}</span>`).join('') || '<span class="mut">Nessun tecnico: aggiungili dalla pagina Tecnici.</span>'}<span><i class="dot" style="background:repeating-linear-gradient(45deg,#8a949c,#8a949c 3px,#aab3ba 3px,#aab3ba 6px)"></i>senza tecnico</span><span class="mut">⚠ cartella non associata${senzaCart ? ` (${senzaCart})` : ''}</span></div>
     ${vis.length ? `<div class="warnbox">⚠ <b>${vis.length} ${vis.length === 1 ? 'sovrapposizione' : 'sovrapposizioni'}</b> in questo mese (le trasferte coinvolte lampeggiano). Non blocca nulla: puoi lasciare tutto così finché non le sistemi.<br>${vis.map(c => `<a class="cl" style="cursor:pointer" data-act="tapri" data-u="${esc(c.a.uid)}">${testoConf(c)}</a>`).join('<br>')}</div>` : ''}
     <div class="cal"><div class="dow">${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map(x => `<div>${x}</div>`).join('')}</div>${h}</div>`;
+  if (!S.split) { $('#view').innerHTML = novaH; return; }
+  $('#view').innerHTML = `<div class="split"><div><h3 class="sth">📅 Calendario Nova</h3>${novaH}</div><div><h3 class="sth">🗓 Google Calendar <small class="mut">— sola lettura · clic su un evento per importarlo</small></h3><div id="colG"><div class="card mut">Carico Google Calendar…</div></div></div></div>`;
+  const h2 = await gcalGrid(y, m); const cg = $('#colG'); if (cg) cg.innerHTML = h2;
+}
+// calendario Google affiancato (sola lettura): gli eventi si importano come trasferte NON assegnate
+async function gcalGrid(y, m) {
+  const primo = new Date(y, m, 1), inizio = new Date(y, m, 1 - ((primo.getDay() + 6) % 7)), ultimoG = iso(new Date(y, m + 1, 0)), oggi = iso(new Date());
+  let r; try { r = await aj('/api/gcal/eventi?da=' + iso(inizio) + '&a=' + addD(ultimoG, 7)); } catch (e) { return `<div class="card err">${esc(e.message)}</div>`; }
+  if (!r.configurato) return `<div class="card">Nessun calendario Google collegato. Vai in <a href="#/imp">Impostazioni → Calendari Google</a> e incolla l'indirizzo segreto iCal di ogni calendario.</div>`;
+  S.gev = Object.fromEntries(r.eventi.map(e => [e.id, e]));
+  let h = '', d0 = inizio;
+  while (iso(d0) <= ultimoG) {
+    const giorni = [...Array(7)].map((_, i) => addD(iso(d0), i)), a = giorni[0], b = giorni[6], lanes = []; let barre = '';
+    for (const e of r.eventi.filter(e => e.inizio <= b && e.fine >= a)) {
+      const c0 = Math.max(0, giorni.indexOf(e.inizio < a ? a : e.inizio)), c1 = giorni.indexOf(e.fine > b ? b : e.fine);
+      let l = 0; while ((lanes[l] ?? -1) >= c0) l++; lanes[l] = c1;
+      barre += `<div class="bar gbar${e.importata ? ' imp' : ''}${e.inizio < a ? ' cs' : ''}${e.fine > b ? ' ce' : ''}" data-act="gimp" data-g="${esc(e.id)}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${l + 1}" title="${esc(e.titolo)} — ${esc(e.cal.join(', '))}${e.importata ? ' — già importata' : ''}">${e.importata ? '✓ ' : ''}${esc(e.titolo)}</div>`;
+    }
+    h += `<div class="wk" style="min-height:${Math.max(104, 36 + lanes.length * 28)}px"><div class="bg">${giorni.map((x, i) => `<div class="${pD(x).getMonth() !== m ? 'out' : ''} ${i > 4 ? 'we' : ''} ${x === oggi ? 'oggi' : ''}" style="cursor:default"><b>${pD(x).getDate()}</b></div>`).join('')}</div><div class="ov">${barre}</div></div>`;
+    d0 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 7);
+  }
+  const av = [...(r.errori || []).map(x => '⚠ ' + esc(x)), r.ricorrenti_ignorati ? `${r.ricorrenti_ignorati} eventi ricorrenti ignorati` : ''].filter(Boolean);
+  return `${av.length ? `<div class="warnbox">${av.join('<br>')}</div>` : ''}<div class="cal"><div class="dow">${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map(x => `<div>${x}</div>`).join('')}</div>${h}</div><p class="mut small">Si vedono solo eventi a giorno intero o su più giorni (gli appuntamenti orari restano privati). Gli eventi uguali in più calendari compaiono una volta sola.</p>`;
 }
 
 // ---------- trasferta (crea / modifica) ----------
@@ -412,11 +435,14 @@ async function pLog() {
 async function pImp() {
   intest('Impostazioni');
   let c = {}, ping = {}; try { c = await aj('/api/config'); } catch {} try { ping = await aj('/api/ping'); } catch {}
-  const dir = await idbGet('dir').catch(() => null);
+  const dir = await idbGet('dir').catch(() => null); let gc = []; try { gc = (await aj('/api/gcal/config')).cal; } catch {}
   $('#view').innerHTML = `<div class="card"><h3>📁 Copie dei rapporti</h3><p class="mut small">I tasti “⧉ OneDrive” e “⧉ PC” nelle schede dei tecnici e nell'archivio copiano il file qui.</p>
     <div class="row" style="margin-bottom:10px"><div class="sp"><b>Cartella OneDrive:</b> ${c.copia_dest ? `<code>${esc(c.copia_dest)}</code>` : '<span class="pill w">non impostata</span>'}</div><button class="btn sec sm" data-act="idest">Scegli…</button>${c.copia_dest ? '<button class="btn sec sm" data-act="idestx">Togli</button>' : ''}</div>
     <div class="row"><div class="sp"><b>Cartella del PC:</b> ${dir ? `<code>${esc(dir.name)}</code>` : '<span class="pill w">non impostata</span>'} ${window.showDirectoryPicker ? '' : '<span class="mut small">(serve Chrome o Edge)</span>'}</div><button class="btn sec sm" data-act="ipc" ${window.showDirectoryPicker ? '' : 'disabled'}>Scegli…</button>${dir ? '<button class="btn sec sm" data-act="ipcx">Togli</button>' : ''}</div></div>
     <div class="card"><h3>📱 App tecnici</h3><p class="mut small">Indirizzo dell'app dei tecnici, scritto nel file di accesso che consegni a ogni nuovo tecnico.</p><div class="row"><input type="text" id="i_lat" value="${esc(c.url_app_tecnici || '')}" placeholder="https://francescooddi.github.io/nova-tecnico/"><button class="btn" data-act="ilat">Salva</button></div></div>
+    <div class="card"><div class="row"><h3 class="sp" style="margin:0">🗓 Calendari Google</h3><button class="btn" data-act="gcnuovo" title="Collega un calendario">＋ Aggiungi calendario</button></div>
+      <p class="mut small">Nova li legge in <b>sola lettura</b> (non scrive mai su Google). Per ogni calendario puoi scegliere il tecnico a cui appartiene: le trasferte importate da quel calendario vengono <b>assegnate in automatico a quel tecnico</b> (poi le modifichi come sempre). Con “nessuno” l'evento si importa senza tecnici. L'indirizzo segreto resta nel server e non viene più mostrato.</p>
+      ${gc.map(c => `<div class="row" style="margin:8px 0;gap:10px"><div class="sp">✅ <b>${esc(c.nome)}</b></div><select data-act="gcset" data-n="${esc(c.nome)}" style="max-width:230px"><option value="">Nessun tecnico</option>${S.tec.map(t => `<option value="${esc(t.username)}"${c.tecnico === t.username ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select><button class="btn sec sm" data-act="gcdel" data-n="${esc(c.nome)}">Scollega</button></div>`).join('') || '<p class="mut small">Nessun calendario collegato.</p>'}</div>
     <div class="card"><h3>🔌 Connessione</h3><div class="small">Server: <code>${esc(url())}</code> · versione Worker ${esc(ping.v ?? '?')}</div><div style="margin-top:8px"><button class="btn sec sm" data-act="itest">Prova le notifiche sul mio telefono</button></div></div>
     <div class="card"><h3>🛠 Sistema e modifiche</h3><p class="mut small">Il resoconto completo di come funziona il sistema, da dare a Claude per chiedere modifiche alle app.</p><button class="btn" data-act="sismod">✏️ Modifica…</button> <button class="btn sec" data-act="sisvedi">Leggi il resoconto</button></div>`;
 }
@@ -433,6 +459,36 @@ function popupSistema() {
 // ---------- azioni ----------
 const azioni = {
   login, chiudi,
+  gsplit() { S.split = !S.split; return pCal(); },
+  gimp(el) {
+    const e = (S.gev || {})[el.dataset.g]; if (!e) return;
+    modal(`<h2>🗓 ${esc(e.titolo)}</h2><p>Dal <b>${fData(e.inizio)}</b> al <b>${fData(e.fine)}</b>${e.luogo ? ' · ' + esc(e.luogo) : ''}</p><p class="mut small">Presente nei calendari Google: ${esc(e.cal.join(', '))}</p>
+      ${e.importata ? `<p><span class="pill g">già importata in Nova</span></p><div class="mfoot"><button class="btn sec" data-act="tapri" data-u="${esc(e.importata)}">Apri la trasferta</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Chiudi</button></div>`
+      : `<p>${(e.tec || []).length ? 'Verrà creata una trasferta <b>assegnata a ' + esc(e.tec.map(nomeTec).join(', ')) + '</b> (senza cartella): resta modificabile come sempre.' : 'Verrà creata una trasferta <b>non assegnata</b> (senza tecnici e senza cartella): poi la completi tu in Nova.'}</p><div class="mfoot"><button class="btn" data-act="gimpok" data-g="${esc(e.id)}">Importa in Nova</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Annulla</button></div>`}`);
+  },
+  async gimpok(el) {
+    const e = (S.gev || {})[el.dataset.g]; if (!e) return;
+    try { await aj('/api/assegna', { json: { nome: e.titolo, inizio: e.inizio, fine: e.fine, luogo: e.luogo, tecnici: (e.tec || []).filter(u => S.tec.some(t => t.username === u)), gid: e.id } }); chiudi(); await carica(); route(); toast((e.tec || []).length ? 'Importata e assegnata.' : 'Importata: trasferta non assegnata.'); } catch (x) { toast(x.message, 6000); }
+  },
+  gcnuovo() {
+    modal(`<h2>＋ Collega un calendario Google</h2>
+      <p class="mut small">Google Calendar → Impostazioni → clic sul calendario → <i>Integra il calendario</i> → <b>Indirizzo segreto in formato iCal</b> (finisce con .ics). Non collegare calendari personali.</p>
+      <label class="f"><span>Nome (come lo chiami tu)</span><input type="text" id="g_nome" placeholder="es. Lorenzo Pietrini"></label>
+      <label class="f"><span>Indirizzo segreto iCal</span><input type="password" id="g_url" autocomplete="off" placeholder="https://calendar.google.com/…/basic.ics"></label>
+      <label class="f"><span>Di chi è questo calendario?</span><select id="g_tec"><option value="">Nessun tecnico (le trasferte arrivano non assegnate)</option>${S.tec.map(t => `<option value="${esc(t.username)}">${esc(t.name)} (le trasferte arrivano assegnate a lui)</option>`).join('')}</select></label>
+      <div class="mfoot"><span class="sp"></span><button class="btn sec" data-act="chiudi">Annulla</button><button class="btn" data-act="gcadd">Collega</button></div>`);
+  },
+  async gcadd() {
+    const nome = $('#g_nome').value.trim(), url = $('#g_url').value.trim(), tecnico = $('#g_tec').value; if (!nome || !url) return toast('Scrivi nome e indirizzo.');
+    try { await aj('/api/gcal/add', { json: { nome, url, tecnico } }); chiudi(); toast('Calendario collegato.'); return pImp(); } catch (x) { toast(x.message, 6000); }
+  },
+  async gcset(el) {
+    try { await aj('/api/gcal/set', { json: { nome: el.dataset.n, tecnico: el.value } }); toast('Associazione salvata.'); } catch (x) { toast(x.message, 6000); return pImp(); }
+  },
+  async gcdel(el) {
+    if (!confirm('Scollegare il calendario «' + el.dataset.n + '»?')) return;
+    try { await aj('/api/gcal/del', { json: { nome: el.dataset.n } }); return pImp(); } catch (x) { toast(x.message, 6000); }
+  },
   cprev() { S.mese = new Date(S.mese.getFullYear(), S.mese.getMonth() - 1, 1); return pCal(); },
   cnext() { S.mese = new Date(S.mese.getFullYear(), S.mese.getMonth() + 1, 1); return pCal(); },
   coggi() { const d = new Date(); S.mese = new Date(d.getFullYear(), d.getMonth(), 1); return pCal(); },
