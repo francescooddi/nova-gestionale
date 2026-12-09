@@ -202,6 +202,15 @@ async function gcalGrid(y, m, prov) {
   const primo = new Date(y, m, 1), inizio = new Date(y, m, 1 - ((primo.getDay() + 6) % 7)), ultimoG = iso(new Date(y, m + 1, 0)), oggi = iso(new Date());
   let r; try { r = await aj('/api/gcal/eventi?prov=' + prov + '&da=' + iso(inizio) + '&a=' + addD(ultimoG, 7)); } catch (e) { return `<div class="card err">${esc(e.message)}</div>`; }
   if (!r.configurato) return `<div class="card">Nessun calendario ${PROV[prov].nome} collegato. Vai in <a href="#/imp">Impostazioni → Calendari esterni</a>.</div>`;
+  const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const simili = (ne, n2) => ne.length > 2 && n2.length > 2 && (n2.includes(ne) || ne.includes(n2));
+  for (const e of r.eventi) {                                                   // assoc = abbinato a una trasferta Nova; sovr = si sovrappone a trasferte Nova non abbinate
+    if (e.importata) { e.gia = 'assoc'; e.giaNome = nomeTrasf(S.tr.find(t => t.uid === e.importata) || {}); continue; }
+    const ne = norm(e.titolo);
+    e.cands = S.tr.filter(t => !t.gid && t.inizio <= e.fine && t.fine >= e.inizio && ((t.inizio === e.inizio && t.fine === e.fine) || simili(ne, norm(nomeTrasf(t))) || (e.tec || []).some(u => (t.tecnici || []).includes(u))))
+      .sort((p, q) => ((q.inizio === e.inizio && q.fine === e.fine) - (p.inizio === e.inizio && p.fine === e.fine)) || (simili(ne, norm(nomeTrasf(q))) - simili(ne, norm(nomeTrasf(p)))));
+    if (e.cands.length) e.gia = 'sovr';
+  }
   Object.assign(S.gev, Object.fromEntries(r.eventi.map(e => [e.id, e])));
   let h = '', d0 = inizio;
   while (iso(d0) <= ultimoG) {
@@ -209,13 +218,15 @@ async function gcalGrid(y, m, prov) {
     for (const e of r.eventi.filter(e => e.inizio <= b && e.fine >= a)) {
       const c0 = Math.max(0, giorni.indexOf(e.inizio < a ? a : e.inizio)), c1 = giorni.indexOf(e.fine > b ? b : e.fine);
       let l = 0; while ((lanes[l] ?? -1) >= c0) l++; lanes[l] = c1;
-      barre += `<div class="bar gbar ${prov}${e.importata ? ' imp' : ''}${e.inizio < a ? ' cs' : ''}${e.fine > b ? ' ce' : ''}" data-act="gimp" data-g="${esc(e.id)}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${l + 1}" title="${esc(e.titolo)} — ${esc(e.cal.join(', '))}${e.importata ? ' — già importata' : ''}">${e.importata ? '✓ ' : ''}${esc(e.titolo)}</div>`;
+      const cls = e.gia === 'assoc' ? ' assoc' : e.gia === 'sovr' ? ' ovl' : '', et = e.gia === 'assoc' ? '<b class="okl">✓ associata</b> ' : e.gia === 'sovr' ? '<b class="lamp">⚠ sovrapposta</b> ' : '';
+      barre += `<div class="bar gbar ${prov}${cls}${e.inizio < a ? ' cs' : ''}${e.fine > b ? ' ce' : ''}" data-act="gimp" data-g="${esc(e.id)}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${l + 1}" title="${esc(e.titolo)} — ${esc(e.cal.join(', '))}${e.gia === 'assoc' ? ' — associata a «' + esc(e.giaNome) + '»' : e.gia === 'sovr' ? ' — si sovrappone a «' + esc(e.cands[0] ? nomeTrasf(e.cands[0]) : '') + '»' : ''}">${et}${esc(e.titolo)}</div>`;
     }
     h += `<div class="wk" style="min-height:${Math.max(104, 36 + lanes.length * 28)}px"><div class="bg">${giorni.map((x, i) => `<div class="${pD(x).getMonth() !== m ? 'out' : ''} ${i > 4 ? 'we' : ''} ${x === oggi ? 'oggi' : ''}" style="cursor:default"><b>${pD(x).getDate()}</b></div>`).join('')}</div><div class="ov">${barre}</div></div>`;
     d0 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 7);
   }
-  const av = [...(r.errori || []).map(x => '⚠ ' + esc(x)), r.ricorrenti_ignorati ? `${r.ricorrenti_ignorati} eventi ricorrenti ignorati` : ''].filter(Boolean);
-  return `${av.length ? `<div class="warnbox">${av.join('<br>')}</div>` : ''}<div class="cal"><div class="dow">${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map(x => `<div>${x}</div>`).join('')}</div>${h}</div><p class="mut small">Si vedono solo eventi a giorno intero o su più giorni (gli appuntamenti orari restano privati). Gli eventi uguali in più calendari compaiono una volta sola.</p>`;
+  const dg = r.diag || {}, riep = `Letti nel calendario: ${dg.interi ?? 0} eventi a giorno intero o su più giorni (in tutte le date), ${dg.orari ?? 0} appuntamenti orari (esclusi per riservatezza), ${r.ricorrenti_ignorati || 0} ricorrenti (ignorati).`;
+  const av = [...(r.errori || []).map(x => '⚠ ' + esc(x)), !r.eventi.length ? 'Nessun evento a giorno intero in questo periodo. ' + esc(riep) : '', r.ricorrenti_ignorati && r.eventi.length ? `${r.ricorrenti_ignorati} eventi ricorrenti ignorati` : ''].filter(Boolean);
+  return `${av.length ? `<div class="warnbox">${av.join('<br>')}</div>` : ''}<div class="cal"><div class="dow">${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map(x => `<div>${x}</div>`).join('')}</div>${h}</div><p class="mut small">Si vedono solo eventi a giorno intero o su più giorni (gli appuntamenti orari restano privati). Gli eventi uguali in più calendari compaiono una volta sola. <b class="okl">✓ associata</b> = già abbinata a una trasferta Nova · grigio con <b class="lamp">⚠ sovrapposta</b> = c'è già qualcosa di simile in Nova: aprilo per abbinarla o importarla comunque.<br>${esc(riep)}</p>`;
 }
 
 // ---------- trasferta (crea / modifica) ----------
@@ -476,9 +487,24 @@ const azioni = {
   gnoncoll() { location.hash = '#/imp'; toast('Collega un calendario Google o Outlook da “Calendari esterni”.', 4500); },
   gimp(el) {
     const e = (S.gev || {})[el.dataset.g]; if (!e) return;
-    modal(`<h2>🗓 ${esc(e.titolo)}</h2><p>Dal <b>${fData(e.inizio)}</b> al <b>${fData(e.fine)}</b>${e.luogo ? ' · ' + esc(e.luogo) : ''}</p><p class="mut small">Presente nei calendari Google: ${esc(e.cal.join(', '))}</p>
-      ${e.importata ? `<p><span class="pill g">già importata in Nova</span></p><div class="mfoot"><button class="btn sec" data-act="tapri" data-u="${esc(e.importata)}">Apri la trasferta</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Chiudi</button></div>`
-      : `<p>${(e.tec || []).length ? 'Verrà creata una trasferta <b>assegnata a ' + esc(e.tec.map(nomeTec).join(', ')) + '</b> (senza cartella): resta modificabile come sempre.' : 'Verrà creata una trasferta <b>non assegnata</b> (senza tecnici e senza cartella): poi la completi tu in Nova.'}</p><div class="mfoot"><button class="btn" data-act="gimpok" data-g="${esc(e.id)}">Importa in Nova</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Annulla</button></div>`}`);
+    const per = `Dal <b>${fData(e.inizio)}</b> al <b>${fData(e.fine)}</b>${e.luogo ? ' · ' + esc(e.luogo) : ''}`, chi = `<p class="mut small">Presente nei calendari: ${esc(e.cal.join(', '))}</p>`;
+    if (e.gia === 'assoc') return modal(`<h2>🗓 ${esc(e.titolo)}</h2><p>${per}</p>${chi}<p><span class="pill g">✓ associata a «${esc(e.giaNome)}»</span></p>
+      <div class="mfoot"><button class="btn sec" data-act="tapri" data-u="${esc(e.importata)}">Apri la trasferta</button><button class="btn sec" data-act="gsepara" data-u="${esc(e.importata)}">Separa</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Chiudi</button></div>`);
+    if (e.gia === 'sovr') return modal(`<h2>🗓 ${esc(e.titolo)}</h2><p>${per}</p>${chi}
+      <div class="warnbox"><b class="lamp">⚠ Si sovrappone a ${e.cands.length === 1 ? 'questa trasferta' : 'queste trasferte'} già in Nova:</b>
+      ${e.cands.map(t => `<div class="row" style="gap:8px;margin:6px 0"><div class="sp"><b>${esc(nomeTrasf(t))}</b><br><span class="small mut">${fData(t.inizio)} → ${fData(t.fine)}${(t.tecnici || []).length ? ' · ' + esc(t.tecnici.map(nomeTec).join(', ')) : ' · senza tecnico'}</span></div><button class="btn sm" data-act="gabbina" data-u="${esc(t.uid)}" data-g="${esc(e.id)}">✔ Abbina</button><button class="btn sec sm" data-act="tapri" data-u="${esc(t.uid)}">Apri</button></div>`).join('')}</div>
+      <p class="small"><b>Abbina</b> se è la stessa trasferta: nel calendario Google risulterà <b class="okl">✓ associata</b> e non verrà duplicata. Se è un'altra trasferta puoi <b>importarla comunque</b> come nuova.</p>
+      <div class="mfoot"><button class="btn sec" data-act="gimpok" data-g="${esc(e.id)}">Importa comunque come nuova</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Chiudi</button></div>`);
+    modal(`<h2>🗓 ${esc(e.titolo)}</h2><p>${per}</p>${chi}
+      <p>${(e.tec || []).length ? 'Verrà creata una trasferta <b>assegnata a ' + esc(e.tec.map(nomeTec).join(', ')) + '</b> (senza cartella): resta modificabile come sempre.' : 'Verrà creata una trasferta <b>non assegnata</b> (senza tecnici e senza cartella): poi la completi tu in Nova.'}</p>
+      <div class="mfoot"><button class="btn" data-act="gimpok" data-g="${esc(e.id)}">Importa in Nova</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Annulla</button></div>`);
+  },
+  async gabbina(el) {
+    try { await aj('/api/gcal/abbina', { json: { uid: el.dataset.u, gid: el.dataset.g } }); chiudi(); await carica(); route(); toast('Abbinata: ora risulta “associata”.'); } catch (x) { toast(x.message, 6000); }
+  },
+  async gsepara(el) {
+    if (!confirm('Separare l\'evento esterno dalla trasferta? La trasferta in Nova non viene toccata.')) return;
+    try { await aj('/api/gcal/separa', { json: { uid: el.dataset.u } }); chiudi(); await carica(); route(); toast('Separata.'); } catch (x) { toast(x.message, 6000); }
   },
   async gimpok(el) {
     const e = (S.gev || {})[el.dataset.g]; if (!e) return;
