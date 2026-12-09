@@ -164,13 +164,20 @@ async function pCal() {
   let h = '', d0 = inizio; const CONF = conflitti();
   while (iso(d0) <= ultimoG) {
     const giorni = [...Array(7)].map((_, i) => addD(iso(d0), i)), a = giorni[0], b = giorni[6];
-    const ts = S.tr.flatMap(t => segmenti(t).map((s, k) => ({ ...t, _t: t, _s: s, _k: k, tecnici: s.tec, inizio: s.da, fine: s.a }))).filter(t => t.inizio <= b && t.fine >= a).sort((p, q) => p.inizio < q.inizio ? -1 : p.inizio > q.inizio ? 1 : (q.fine > p.fine ? 1 : -1));
+    const ts = S.tr.map(t => ({ ...t, _t: t })).filter(t => t.inizio <= b && t.fine >= a).sort((p, q) => p.inizio < q.inizio ? -1 : p.inizio > q.inizio ? 1 : (q.fine > p.fine ? 1 : -1));
     const lanes = []; let barre = '';
     for (const t of ts) {
-      const c0 = Math.max(0, giorni.indexOf(t.inizio < a ? a : t.inizio)), c1 = giorni.indexOf(t.fine > b ? b : t.fine);
-      let l = lanes.findIndex(e => e < c0); if (l < 0) { l = lanes.length; lanes.push(-1); } lanes[l] = c1;
-      const tn = (t.tecnici || []).map(u => nomeTec(u).split(' ').pop()).join(', '), cl = CONF.some(c => (c.a === t._t || c.b === t._t) && t.tecnici.includes(c.u) && c.dal <= t.fine && c.al >= t.inizio);
-      barre += `<div class="bar ${t.tecnici.length ? '' : 'nu'}${cl ? ' clash' : ''}${t.inizio < a ? ' cs' : ''}${t.fine > b ? ' ce' : ''}" data-act="tapri" data-u="${esc(t.uid)}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${l + 1};${sfondoTrasf(t)}" title="${esc(nomeTrasf(t))} — ${esc(t.luogo || '')} — ${esc(tn || 'nessun tecnico')}${cl ? ' — ⚠ SOVRAPPOSTA' : ''}">${cl ? '⚠ ' : ''}${t._k ? '↳ ' : (t.cartella ? '' : '⚠ ') + esc(nomeTrasf(t)) + (t.luogo ? ' · ' + esc(t.luogo) : '') + (tn ? ' · ' : '')}${esc(tn)}</div>`;
+      const c0 = Math.max(0, giorni.indexOf(t.inizio < a ? a : t.inizio)), c1 = giorni.indexOf(t.fine > b ? b : t.fine), nc = c1 - c0 + 1;
+      const multi = segmenti(t).length > 1 && (t.tecnici || []).length > 1, k = multi ? (t.tecnici.length <= 3 ? 2 : 3) : 1;      // la trasferta resta UNA barra; se i tecnici hanno presenze diverse sotto compaiono le loro righe
+      let l = 0; for (;; l++) { let libero = true; for (let q = l; q < l + k; q++) if ((lanes[q] ?? -1) >= c0) { libero = false; break; } if (libero) break; }
+      for (let q = l; q < l + k; q++) lanes[q] = c1;
+      const g0 = giorni[c0], g1 = giorni[c1];
+      const tn = (t.tecnici || []).map(u => nomeTec(u).split(' ').pop()).join(', '), cl = CONF.some(c => (c.a === t._t || c.b === t._t) && c.dal <= g1 && c.al >= g0);
+      const testa = `${cl ? '⚠ ' : ''}${t.cartella ? '' : '⚠ '}${esc(nomeTrasf(t))}${t.luogo ? ' · ' + esc(t.luogo) : ''}${tn ? ' · ' + esc(tn) : ''}`;
+      const pos = (d1, d2) => { const s0 = d1 > g0 ? d1 : g0, e0 = d2 < g1 ? d2 : g1; if (s0 > e0) return ''; const i0 = giorni.indexOf(s0), i1 = giorni.indexOf(e0); return `left:${(i0 - c0) / nc * 100}%;width:${(i1 - i0 + 1) / nc * 100}%`; };
+      const righe = multi ? `<div class="pr">${t.tecnici.map(u => { const p = perDi(t, u), ps = pos(p.dal, p.al); return `<div class="ln" title="${esc(nomeTec(u))}: ${fData(p.dal).slice(0, 5)}–${fData(p.al).slice(0, 5)}">${ps ? `<i style="background:${colTec(u)};${ps}"></i>` : ''}${CONF.filter(c => c.u === u && (c.a === t._t || c.b === t._t)).map(c => { const px = pos(c.dal, c.al); return px ? `<i class="x" style="${px}"></i>` : ''; }).join('')}</div>`; }).join('')}</div>` : '';
+      const pres = multi ? ' — presenze: ' + t.tecnici.map(u => { const p = perDi(t, u); return nomeTec(u) + ' ' + fData(p.dal).slice(0, 5) + '–' + fData(p.al).slice(0, 5); }).join('; ') : '';
+      barre += `<div class="bar ${t.tecnici.length ? '' : 'nu'}${multi ? ' multi' : ''}${cl ? ' clash' : ''}${t.inizio < a ? ' cs' : ''}${t.fine > b ? ' ce' : ''}" data-act="tapri" data-u="${esc(t.uid)}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${l + 1}/span ${k};${multi ? '' : sfondoTrasf(t)}" title="${esc(nomeTrasf(t))} — ${esc(t.luogo || '')} — ${esc(tn || 'nessun tecnico')}${esc(pres)}${cl ? ' — ⚠ SOVRAPPOSTA' : ''}">${multi ? `<div class="hd" style="${sfondoTrasf(t)}">${testa}</div>${righe}` : testa}</div>`;
     }
     h += `<div class="wk" style="min-height:${Math.max(104, 36 + lanes.length * 28)}px"><div class="bg">${giorni.map((x, i) => `<div class="${pD(x).getMonth() !== m ? 'out' : ''} ${i > 4 ? 'we' : ''} ${x === oggi ? 'oggi' : ''}" data-act="tgiorno" data-d="${x}"><b>${pD(x).getDate()}</b></div>`).join('')}</div><div class="ov">${barre}</div></div>`;
     d0 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 7);

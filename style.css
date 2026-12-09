@@ -67,3 +67,11 @@ a.btn{text-decoration:none;display:inline-block}
 .bar.clash{outline:2px solid #ff2d2d;outline-offset:-1px;animation:lampeggia 1s ease-in-out infinite;z-index:2}
 @keyframes lampeggia{0%,100%{box-shadow:0 0 0 0 #ff2d2d00;filter:none}50%{box-shadow:0 0 0 3px #ff2d2d,0 0 14px 4px #ff2d2d;filter:brightness(1.4)}}
 @media (prefers-reduced-motion:reduce){.bar.clash{animation:none;box-shadow:0 0 0 3px #ff2d2d}}
+
+/* trasferta con presenze diverse: una sola barra, sotto una riga per ogni tecnico (colorata solo nei giorni in cui c'è) */
+.bar.multi{padding:0;background:#fff;border:1.5px solid #6b7780;display:flex;flex-direction:column;line-height:1;white-space:normal;text-shadow:none;overflow:hidden}
+.bar.multi .hd{flex:none;padding:2px 8px;line-height:21px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 2px #0006}
+.bar.multi .pr{flex:1;background:#f3f5f6;padding:3px 0;display:flex;flex-direction:column;justify-content:center;gap:2px}
+.bar.multi .ln{position:relative;height:5px;background:#dde3e7;margin:0 3px;border-radius:3px;overflow:hidden}
+.bar.multi .ln i{position:absolute;top:0;bottom:0;border-radius:3px}
+.bar.multi .ln i.x{background:repeating-linear-gradient(45deg,#ff2d2d,#ff2d2d 3px,#fff 3px,#fff 6px)}
