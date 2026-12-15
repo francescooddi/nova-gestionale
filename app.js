@@ -62,6 +62,26 @@ function sfondoTrasf(t) {
 
 // ---------- stato ----------
 const S = { tr: [], tec: [], mese: (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })(), tecSel: '', tab: 'rapporti', arch: '', archQ: '', pcDir: null };
+
+// ---------- ora locale del tecnico (fuso orario del suo telefono, nessuna posizione) ----------
+function oraLocale(tz, ts) {
+  if (!tz) return null;
+  try {
+    const f = new Intl.DateTimeFormat('it-IT', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false, weekday: 'short' }).formatToParts(new Date());
+    const P = k => (f.find(x => x.type === k) || {}).value || '', h = +P('hour') % 24;
+    return { ora: String(h).padStart(2, '0') + ':' + P('minute'), giorno: P('weekday'), cls: (h >= 8 && h < 20) ? 'ok' : (h >= 22 || h < 6) ? 'no' : 'mid', tz, ts, vecchio: !!(ts && Date.now() - ts > 36 * 3600 * 1000) };
+  } catch { return null; }
+}
+const COL_ORA = { ok: '#22c55e', mid: '#f59e0b', no: '#ef4444' };
+const TXT_ORA = { ok: 'giorno: di norma raggiungibile', mid: 'sera o primo mattino: meglio valutare', no: 'notte: meglio non chiamare' };
+function oraHtml(t, breve) {
+  const o = oraLocale(t.tz, t.tz_ts), at = `data-tz="${esc(t.tz || '')}" data-ts="${t.tz_ts || 0}" data-b="${breve ? 1 : 0}"`;
+  if (!o) return `<span class="oraL" ${at}>${breve ? '' : '<span class="mut small">ora locale non ancora comunicata</span>'}</span>`;
+  const c = COL_ORA[o.cls], ic = `<svg width="11" height="17" viewBox="0 0 12 18" style="vertical-align:-3px;margin-right:3px" aria-hidden="true"><rect x="1" y="1" width="10" height="16" rx="2.2" fill="none" stroke="${c}" stroke-width="1.6"/><rect x="3" y="3.5" width="6" height="9" fill="${c}" opacity=".85"/><circle cx="6" cy="14.6" r=".9" fill="${c}"/></svg>`;
+  const nome = o.tz.split('/').pop().replace(/_/g, ' ');
+  return `<span class="oraL small" ${at} title="${esc(TXT_ORA[o.cls])}">${ic}<b>${o.ora}</b>${breve ? '' : ' ' + esc(o.giorno) + ' · ' + esc(nome) + (o.vecchio ? ' · ultima rilevazione ' + new Date(o.ts).toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }) : '')}</span>`;
+}
+setInterval(() => document.querySelectorAll('.oraL[data-tz]').forEach(e => { if (e.dataset.tz) e.outerHTML = oraHtml({ tz: e.dataset.tz, tz_ts: +e.dataset.ts }, e.dataset.b === '1'); }), 30000);
 const nomeTec = u => (S.tec.find(t => t.username === u) || { name: u }).name;
 const nomeTrasf = t => t.senza_nome ? `Trasferta ${fData(t.inizio).slice(0, 5)}–${fData(t.fine).slice(0, 5)}` : t.nome;
 async function carica() {
@@ -191,8 +211,8 @@ async function pCal() {
     <div class="cal"><div class="dow">${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map(x => `<div>${x}</div>`).join('')}</div>${h}</div>`;
   const srcs = provs.filter(p => (S.src || []).includes(p));        // ordine fisso: Google a sinistra, Outlook a destra
   if (!srcs.length) { $('#view').innerHTML = novaH; return; }
-  const anim = S.splitAnim; S.splitAnim = ''; const dual = srcs.length > 1;
-  $('#view').innerHTML = `<div class="gsplit${dual ? ' dual' : ''}${anim === 'single' && !dual ? ' ini' : ''}${anim ? ' enter' : ''}">${srcs.map(p => `<div class="gcol"><h3 class="sth">${PROV[p].titolo} <small class="mut">— sola lettura · clic su un evento per importarlo</small></h3><div id="col_${p}"><div class="card mut">Carico ${PROV[p].nome}…</div></div></div>`).join('')}<div class="ncol"><h3 class="sth">📅 Calendario Nova</h3>${novaH}</div></div>`;
+  const anim = S.splitAnim || ''; S.splitAnim = ''; const dual = srcs.length > 1, nuovo = anim.startsWith('new:') ? anim.slice(4) : (anim === 'single' && srcs[0]) || '';
+  $('#view').innerHTML = `<div class="gsplit${dual ? ' dual' : ''}${anim === 'single' && !dual ? ' ini' : ''}${anim ? ' enter' : ''}${anim === 'rel' ? ' rel' : ''}">${srcs.map(p => `<div class="gcol${p === nuovo ? ' gnew' : ''}"><h3 class="sth">${PROV[p].titolo} <small class="mut">— sola lettura · clic su un evento per importarlo</small></h3><div id="col_${p}"><div class="card mut">Carico ${PROV[p].nome}…</div></div></div>`).join('')}<div class="ncol"><h3 class="sth">📅 Calendario Nova</h3>${novaH}</div></div>`;
   if (anim === 'single' && !dual) requestAnimationFrame(() => requestAnimationFrame(() => { const sp = document.querySelector('.gsplit'); if (sp) sp.classList.remove('ini'); }));
   S.gev = {};
   await Promise.all(srcs.map(async p => { const h2 = await gcalGrid(y, m, p), cg = document.getElementById('col_' + p); if (cg) cg.innerHTML = h2; }));
@@ -332,16 +352,23 @@ async function pTec() {
   intest('Tecnici', '<button class="btn" data-act="tecnuovo">+ Nuovo tecnico</button>');
   if (!S.tecSel && S.tec.length) S.tecSel = S.tec[0].username;
   const t = S.tec.find(x => x.username === S.tecSel);
-  $('#view').innerHTML = `<div class="split"><div class="card lst" style="padding:0">${S.tec.map(x => `<a class="${x.username === S.tecSel ? 'on' : ''}" data-act="tecsel" data-u="${esc(x.username)}"><i class="dot" style="background:${colTec(x.username)}"></i><span style="flex:1">${esc(x.name)}</span>${x.notifiche ? '' : '<span class="pill w" title="Nessun telefono con notifiche attive">🔕</span>'}</a>`).join('') || '<div class="mut" style="padding:14px">Nessun tecnico. Usa “+ Nuovo tecnico”.</div>'}</div>
+  $('#view').innerHTML = `<div class="split"><div class="card lst" style="padding:0">${S.tec.map(x => `<a class="${x.username === S.tecSel ? 'on' : ''}" data-act="tecsel" data-u="${esc(x.username)}"><i class="dot" style="background:${colTec(x.username)}"></i><span style="flex:1">${esc(x.name)}</span>${oraHtml(x, true)}${x.notifiche ? '' : '<span class="pill w" title="Nessun telefono con notifiche attive">🔕</span>'}</a>`).join('') || '<div class="mut" style="padding:14px">Nessun tecnico. Usa “+ Nuovo tecnico”.</div>'}</div>
     <div id="scheda">${t ? '' : ''}</div></div>`;
   if (t) await scheda(t);
 }
 async function scheda(t) {
   const el = $('#scheda');
-  el.innerHTML = `<div class="card"><div class="row"><i class="dot" style="background:${colTec(t.username)};width:22px;height:22px"></i><div class="sp"><h3 style="margin:0">${esc(t.name)}</h3><span class="mut small">utente <b>${esc(t.username)}</b> · ${t.notifiche ? `🔔 ${t.notifiche} telefon${t.notifiche > 1 ? 'i' : 'o'} con notifiche` : '🔕 notifiche non attive'}${t.admin ? ' · amministratore' : ''}</span></div>
+  el.innerHTML = `<div class="card"><div class="row"><i class="dot" style="background:${colTec(t.username)};width:22px;height:22px"></i><div class="sp"><h3 style="margin:0">${esc(t.name)}</h3><span class="mut small">utente <b>${esc(t.username)}</b> · ${t.notifiche ? `🔔 ${t.notifiche} telefon${t.notifiche > 1 ? 'i' : 'o'} con notifiche` : '🔕 notifiche non attive'}${t.admin ? ' · amministratore' : ''}</span><br>${oraHtml(t)}</div>
     <button class="btn sec sm" data-act="tecpin" data-u="${esc(t.username)}">Nuovo PIN</button>${t.admin ? '' : `<button class="btn sec sm" data-act="tecrim" data-u="${esc(t.username)}">Rimuovi</button>`}</div></div>
-    <div class="tabs">${[['rapporti', 'Rapporti mensili'], ['generale', 'Report generale'], ['saldi', 'Ferie e permessi'], ['trasf', 'Trasferte']].map(([k, n]) => `<a class="${S.tab === k ? 'on' : ''}" data-act="tab" data-k="${k}">${n}</a>`).join('')}</div><div id="tabc"><div class="mut">Carico…</div></div>`;
+    <div class="tabs">${[['rapporti', 'Rapporti mensili'], ['generale', 'Report generale'], ['saldi', 'Ferie e permessi'], ['trasf', 'Trasferte'], ['doc', 'Documenti']].map(([k, n]) => `<a class="${S.tab === k ? 'on' : ''}" data-act="tab" data-k="${k}">${n}</a>`).join('')}</div><div id="tabc"><div class="mut">Carico…</div></div>`;
   const c = $('#tabc');
+  if (S.tab === 'doc') {
+    let it = [], er = '';
+    try { it = (await aj('/api/documenti?u=' + encodeURIComponent(t.username))).items || []; } catch (e) { er = e.message; }
+    c.innerHTML = `<div class="card"><h3 style="margin-top:0">🪪 Documenti di ${esc(t.name)}</h3>${er ? `<div class="mut">⚠ ${esc(er)}</div>` : it.length ? `<table><tr><th>Documento</th><th>Caricato il</th><th></th></tr>${it.map(i => `<tr><td>${esc(i.name.replace(/\.[^.]+$/, '').replace(/_/g, ' '))}</td><td>${new Date(i.mtime * 1000).toLocaleDateString('it-IT')}</td><td><button class="btn sec sm" data-act="docapri" data-p="${esc(t.cartella + '/Documenti/' + i.name)}" data-n="${esc(i.name)}">Apri</button> <button class="btn sec sm" data-act="docscarica" data-p="${esc(t.cartella + '/Documenti/' + i.name)}" data-n="${esc(i.name)}">Scarica</button></td></tr>`).join('')}</table>` : '<div class="mut">Nessun documento caricato dal tecnico.</div>'}
+      <div class="mut small" style="margin-top:10px">Visibili solo a titolare e amministratori. Ogni apertura viene registrata nel registro accessi.</div></div>`;
+    return;
+  }
   if (S.tab === 'trasf') {
     const l = S.tr.filter(x => x.tecnici.includes(t.username)).sort((a, b) => a.inizio < b.inizio ? 1 : -1);
     c.innerHTML = `<div class="card"><table><tr><th>Periodo</th><th>Trasferta</th><th>Luogo</th><th>Cartella OneDrive</th></tr>${l.map(x => `<tr><td>${fData(x.inizio)} → ${fData(x.fine)}</td><td>${esc(nomeTrasf(x))}</td><td>${esc(x.luogo || '')}</td><td>${x.cartella ? `<button class="btn sec sm" data-act="vaicart" data-p="${esc(x.cartella)}">Apri cartella</button>` : '<span class="pill w">⚠ cartella non associata</span>'}</td></tr>`).join('') || '<tr><td colspan=4 class="mut">Nessuna trasferta assegnata.</td></tr>'}</table></div>`;
@@ -484,8 +511,12 @@ const azioni = {
   login, chiudi,
   gsplit(el) {
     const p = el.dataset.p || 'google', ap = S.src || [];
-    if (!ap.includes(p)) { S.src = [...ap, p]; S.splitAnim = ap.length ? 'dual' : 'single'; return pCal(); }
+    if (!ap.includes(p)) { S.src = [...ap, p]; S.splitAnim = ap.length ? 'new:' + p : 'single'; return pCal(); }
     const resto = ap.filter(x => x !== p), sp = document.querySelector('.gsplit');
+    if (resto.length && sp) {                                   // chiudo uno dei due affiancati: sfuma, poi il resto si riassesta
+      const col = document.getElementById('col_' + p); if (col && col.parentElement) col.parentElement.classList.add('gout');
+      setTimeout(() => { S.src = resto; S.splitAnim = 'rel'; pCal(); }, 320); return;
+    }
     if (resto.length || !sp) { S.src = resto; return pCal(); }
     sp.classList.add('ini'); setTimeout(() => { S.src = []; pCal(); }, 360);          // chiusura: il calendario esterno scivola via, Nova torna a tutta larghezza
   },
@@ -595,6 +626,8 @@ const azioni = {
   },
   vaicart(el) { S.arch = el.dataset.p; S.archQ = ''; location.hash = '#/arch'; },
   tecnuovo() { modal(`<h2>Nuovo tecnico</h2><label class="f"><span>Nome e cognome</span><input type="text" id="n_nome" placeholder="es. Mario Rossi" autofocus></label><p class="mut small">Utente e PIN vengono creati da soli. Il PIN lo vedi una volta sola: consegnalo al tecnico.</p><div class="mfoot"><button class="btn sec" data-act="chiudi">Annulla</button><button class="btn" data-act="tecok">Crea tecnico</button></div>`); $('#n_nome').addEventListener('keydown', e => { if (e.key === 'Enter') azioni.tecok(); }); },
+  async docapri(el) { try { await apriFile(el.dataset.p, el.dataset.n); } catch (e) { toast(e.message); } },
+  async docscarica(el) { try { await scaricaFile(el.dataset.p, el.dataset.n); } catch (e) { toast(e.message); } },
   async tecok() { const n = $('#n_nome').value.trim(); if (!/\s/.test(n)) return toast('Scrivi nome e cognome.'); try { const r = await aj('/api/tecnici/add', { json: { nome: n } }); S.tecSel = r.username; await carica(); mostraAccesso(r); route(); } catch (e) { toast(e.message, 5000); } },
   async tecpin(el) { if (!confirm('Generare un nuovo PIN? Quello vecchio smette di funzionare.')) return; try { mostraAccesso(await aj('/api/tecnici/pin', { json: { username: el.dataset.u } })); } catch (e) { toast(e.message, 5000); } },
   async oreriapri(el) {

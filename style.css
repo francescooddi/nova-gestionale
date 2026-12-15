@@ -84,7 +84,7 @@ a.btn{text-decoration:none;display:inline-block}
 .bar.gbar{background:#e8a317;border:0}.bar.gbar.imp{background:#9aa4ab;text-decoration:none;opacity:.8}
 
 .gsplit.dual{grid-template-columns:1fr 1fr}.gsplit.dual .ncol{grid-column:1/-1;margin-top:6px}
-.gsplit.enter .gcol{animation:gin .35s ease both}@keyframes gin{from{opacity:0;transform:translateX(-24px)}to{opacity:1;transform:none}}
+.gsplit .gcol.gnew{animation:gin .4s ease both}.gsplit.rel .gcol,.gsplit.rel .ncol,.gsplit.enter .ncol{animation:gfade .35s ease both}.gsplit .gcol.gout{opacity:0;transform:translateX(-24px);transition:opacity .3s ease,transform .3s ease}@keyframes gfade{from{opacity:.25}to{opacity:1}}@keyframes gin{from{opacity:0;transform:translateX(-24px) scale(.97)}to{opacity:1;transform:none}}
 .bar.gbar.outlook{background:#2f78c4}.bar.gbar.imp{background:#9aa4ab}
 @media(max-width:1100px){.gsplit.dual{grid-template-columns:1fr}}
 
