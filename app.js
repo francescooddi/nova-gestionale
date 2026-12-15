@@ -87,6 +87,13 @@ const nomeTrasf = t => t.senza_nome ? `Trasferta ${fData(t.inizio).slice(0, 5)}�
 async function carica() {
   const [a, b] = await Promise.all([aj('/api/trasferte?tutte=1'), aj('/api/tecnici')]);
   S.tr = a.trasferte || []; S.tec = b.tecnici || []; assegnaColori(S.tec);
+  try { S.dst = (await aj('/api/docstato')).v || {}; } catch { S.dst = S.dst || {}; }
+  try { S.ric = (await aj('/api/richieste')).richieste || []; } catch { S.ric = S.ric || []; }
+}
+// avviso: nella cartella della trasferta manca «Documentazione» (o «Documentazione tecnica») oppure è vuota — solo trasferte non finite
+function warnDoc(t) {
+  const d = (S.dst || {})[t.uid]; if (!t.cartella || !d || d.n > 0 || t.fine < new Date().toISOString().slice(0, 10)) return '';
+  return `<br><span class="pill w" title="I tecnici assegnati non hanno documenti tecnici da consultare">⚠ ${d.esiste ? 'Documentazione vuota' : 'Manca la cartella Documentazione'}</span>`;
 }
 
 // ---------- modale ----------
@@ -324,7 +331,7 @@ async function pTrasf() {
   $('#view').innerHTML = `<div class="card"><table><tr><th>Periodo</th><th>Trasferta</th><th>Luogo</th><th>Tecnici</th><th>Cartella</th></tr>
     ${l.map(t => `<tr class="cl" data-act="tapri" data-u="${esc(t.uid)}"><td>${fData(t.inizio)} → ${fData(t.fine)}</td><td><b>${esc(nomeTrasf(t))}</b></td><td>${esc(t.luogo || '')}</td>
       <td>${t.tecnici.map(u => `<span class="pill" style="background:${colTec(u)};color:#fff">${esc(nomeTec(u))}${testoPer(t, u)}</span>`).join(' ') || '<span class="mut">—</span>'}</td>
-      <td>${t.cartella ? `<span class="small">${esc(t.cartella.replace(/^Trasferte\//, ''))}</span>` : '<span class="pill w">⚠ cartella non associata</span>'}</td></tr>`).join('') || '<tr><td colspan=5 class="mut">Nessuna trasferta.</td></tr>'}</table></div>`;
+      <td>${t.cartella ? `<span class="small">${esc(t.cartella.replace(/^Trasferte\//, ''))}</span>` : '<span class="pill w">⚠ cartella non associata</span>'}${warnDoc(t)}</td></tr>`).join('') || '<tr><td colspan=5 class="mut">Nessuna trasferta.</td></tr>'}</table></div>`;
 }
 
 // ---------- file: apri / scarica / copie ----------
@@ -366,7 +373,16 @@ async function scheda(t) {
     let it = [], er = '';
     try { it = (await aj('/api/documenti?u=' + encodeURIComponent(t.username))).items || []; } catch (e) { er = e.message; }
     c.innerHTML = `<div class="card"><h3 style="margin-top:0">🪪 Documenti di ${esc(t.name)}</h3>${er ? `<div class="mut">⚠ ${esc(er)}</div>` : it.length ? `<table><tr><th>Documento</th><th>Caricato il</th><th></th></tr>${it.map(i => `<tr><td>${esc(i.name.replace(/\.[^.]+$/, '').replace(/_/g, ' '))}</td><td>${new Date(i.mtime * 1000).toLocaleDateString('it-IT')}</td><td><button class="btn sec sm" data-act="docapri" data-p="${esc(t.cartella + '/Documenti/' + i.name)}" data-n="${esc(i.name)}">Apri</button> <button class="btn sec sm" data-act="docscarica" data-p="${esc(t.cartella + '/Documenti/' + i.name)}" data-n="${esc(i.name)}">Scarica</button></td></tr>`).join('')}</table>` : '<div class="mut">Nessun documento caricato dal tecnico.</div>'}
-      <div class="mut small" style="margin-top:10px">Visibili solo a titolare e amministratori. Ogni apertura viene registrata nel registro accessi.</div></div>`;
+      <div class="mut small" style="margin-top:10px">Visibili solo a titolare e amministratori. Ogni apertura viene registrata nel registro accessi.</div></div>
+    <div class="card"><h3 style="margin-top:0">📨 Richiedi un documento a ${esc(t.name)}</h3>
+      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:end">
+        <label>Documento<select id="rqdoc"><option value="passaporto">Passaporto</option><option value="carta_identita">Carta d'identità</option><option value="altro">Altro…</option></select></label>
+        <label>Se «Altro», quale<input type="text" id="rqnome" maxlength="40" placeholder="es. patente, visto"></label>
+        <label>Pagine<select id="rqlati"><option value="fb">Fronte e retro</option><option value="1">Una pagina</option></select></label>
+        <label style="flex:1;min-width:200px">Nota (facoltativa)<input type="text" id="rqnota" maxlength="200"></label>
+        <button class="btn" data-act="ricinvia" data-u="${esc(t.username)}">Invia richiesta</button></div>
+      <div class="mut small" style="margin-top:8px">Il tecnico riceve una notifica e nella sua app un avviso fisso che sparisce solo quando carica il documento.</div>
+      ${(S.ric || []).filter(r => r.u === t.username).map(r => `<div style="margin-top:8px">${r.stato === 'aperta' ? '⏳' : '✅'} <b>${esc(r.label)}</b>${r.lati === 'fb' ? ' (fronte e retro)' : ''} · ${r.stato === 'aperta' ? 'chiesto il ' + new Date(r.ts).toLocaleDateString('it-IT') + ', ancora da caricare <button class="btn sec sm" data-act="ricann" data-id="' + esc(r.id) + '">Annulla</button>' : 'caricato il ' + new Date(r.ts_ev).toLocaleDateString('it-IT')}</div>`).join('')}</div>`;
     return;
   }
   if (S.tab === 'trasf') {
@@ -626,6 +642,13 @@ const azioni = {
   },
   vaicart(el) { S.arch = el.dataset.p; S.archQ = ''; location.hash = '#/arch'; },
   tecnuovo() { modal(`<h2>Nuovo tecnico</h2><label class="f"><span>Nome e cognome</span><input type="text" id="n_nome" placeholder="es. Mario Rossi" autofocus></label><p class="mut small">Utente e PIN vengono creati da soli. Il PIN lo vedi una volta sola: consegnalo al tecnico.</p><div class="mfoot"><button class="btn sec" data-act="chiudi">Annulla</button><button class="btn" data-act="tecok">Crea tecnico</button></div>`); $('#n_nome').addEventListener('keydown', e => { if (e.key === 'Enter') azioni.tecok(); }); },
+  async ricinvia(el) {
+    const doc = $('#rqdoc').value, nome = $('#rqnome').value;
+    if (doc === 'altro' && !nome.trim()) return toast('Scrivi quale documento serve.');
+    try { const j = await aj('/api/richieste', { json: { utenti: [el.dataset.u], documento: doc, nome, lati: $('#rqlati').value, nota: $('#rqnota').value } }); S.ric = (await aj('/api/richieste')).richieste || []; toast('Richiesta inviata.'); route(); }
+    catch (e) { toast(e.message); }
+  },
+  async ricann(el) { try { await aj('/api/richieste/annulla', { json: { id: el.dataset.id } }); S.ric = (await aj('/api/richieste')).richieste || []; toast('Richiesta annullata.'); route(); } catch (e) { toast(e.message); } },
   async docapri(el) { try { await apriFile(el.dataset.p, el.dataset.n); } catch (e) { toast(e.message); } },
   async docscarica(el) { try { await scaricaFile(el.dataset.p, el.dataset.n); } catch (e) { toast(e.message); } },
   async tecok() { const n = $('#n_nome').value.trim(); if (!/\s/.test(n)) return toast('Scrivi nome e cognome.'); try { const r = await aj('/api/tecnici/add', { json: { nome: n } }); S.tecSel = r.username; await carica(); mostraAccesso(r); route(); } catch (e) { toast(e.message, 5000); } },
