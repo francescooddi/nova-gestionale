@@ -89,6 +89,12 @@ async function carica() {
   S.tr = a.trasferte || []; S.tec = b.tecnici || []; assegnaColori(S.tec);
   try { S.dst = (await aj('/api/docstato')).v || {}; } catch { S.dst = S.dst || {}; }
   try { S.ric = (await aj('/api/richieste')).richieste || []; } catch { S.ric = S.ric || []; }
+  try { S.ore = (await aj('/api/ore/stato')).stato || {}; } catch { S.ore = S.ore || {}; }
+}
+// avviso: trasferta con più tecnici dove qualcuno non ha ancora salvato il report ore (serve per il report unico)
+function warnOre(t) {
+  const o = (S.ore || {})[t.uid]; if (!o || !o.mancanti || !o.mancanti.length) return '';
+  return `<br><span class="pill w" title="Senza i loro orari il report unico non si può creare">⚠ Report ore mancanti: ${o.mancanti.map(m => esc(m.cognome || m.nome)).join(', ')}</span>`;
 }
 // avviso: nella cartella della trasferta manca «Documentazione» (o «Documentazione tecnica») oppure è vuota — solo trasferte non finite
 function warnDoc(t) {
@@ -331,7 +337,7 @@ async function pTrasf() {
   $('#view').innerHTML = `<div class="card"><table><tr><th>Periodo</th><th>Trasferta</th><th>Luogo</th><th>Tecnici</th><th>Cartella</th></tr>
     ${l.map(t => `<tr class="cl" data-act="tapri" data-u="${esc(t.uid)}"><td>${fData(t.inizio)} → ${fData(t.fine)}</td><td><b>${esc(nomeTrasf(t))}</b></td><td>${esc(t.luogo || '')}</td>
       <td>${t.tecnici.map(u => `<span class="pill" style="background:${colTec(u)};color:#fff">${esc(nomeTec(u))}${testoPer(t, u)}</span>`).join(' ') || '<span class="mut">—</span>'}</td>
-      <td>${t.cartella ? `<span class="small">${esc(t.cartella.replace(/^Trasferte\//, ''))}</span>` : '<span class="pill w">⚠ cartella non associata</span>'}${warnDoc(t)}</td></tr>`).join('') || '<tr><td colspan=5 class="mut">Nessuna trasferta.</td></tr>'}</table></div>`;
+      <td>${t.cartella ? `<span class="small">${esc(t.cartella.replace(/^Trasferte\//, ''))}</span>` : '<span class="pill w">⚠ cartella non associata</span>'}${warnDoc(t)}${warnOre(t)}</td></tr>`).join('') || '<tr><td colspan=5 class="mut">Nessuna trasferta.</td></tr>'}</table></div>`;
 }
 
 // ---------- file: apri / scarica / copie ----------
@@ -641,17 +647,8 @@ const azioni = {
     try { await aj('/api/saldi', { json: { username: el.dataset.u, ferie: $('#s_f').value.trim() || '0', permessi: $('#s_p').value.trim() || '0', dal: $('#s_d').value } }); toast('Saldi salvati.'); await scheda(S.tec.find(x => x.username === S.tecSel)); } catch (e) { toast(e.message, 5000); }
   },
   vaicart(el) { S.arch = el.dataset.p; S.archQ = ''; location.hash = '#/arch'; },
-  tecnuovo() { modal(`<h2>Nuovo tecnico</h2><label class="f"><span>Nome e cognome</span><input type="text" id="n_nome" placeholder="es. Mario Rossi" autofocus></label><p class="mut small">Utente e PIN vengono creati da soli. Il PIN lo vedi una volta sola: consegnalo al tecnico.</p><div class="mfoot"><button class="btn sec" data-act="chiudi">Annulla</button><button class="btn" data-act="tecok">Crea tecnico</button></div>`); $('#n_nome').addEventListener('keydown', e => { if (e.key === 'Enter') azioni.tecok(); }); },
-  async ricinvia(el) {
-    const doc = $('#rqdoc').value, nome = $('#rqnome').value;
-    if (doc === 'altro' && !nome.trim()) return toast('Scrivi quale documento serve.');
-    try { const j = await aj('/api/richieste', { json: { utenti: [el.dataset.u], documento: doc, nome, lati: $('#rqlati').value, nota: $('#rqnota').value } }); S.ric = (await aj('/api/richieste')).richieste || []; toast('Richiesta inviata.'); route(); }
-    catch (e) { toast(e.message); }
-  },
-  async ricann(el) { try { await aj('/api/richieste/annulla', { json: { id: el.dataset.id } }); S.ric = (await aj('/api/richieste')).richieste || []; toast('Richiesta annullata.'); route(); } catch (e) { toast(e.message); } },
-  async docapri(el) { try { await apriFile(el.dataset.p, el.dataset.n); } catch (e) { toast(e.message); } },
-  async docscarica(el) { try { await scaricaFile(el.dataset.p, el.dataset.n); } catch (e) { toast(e.message); } },
-  async tecok() { const n = $('#n_nome').value.trim(); if (!/\s/.test(n)) return toast('Scrivi nome e cognome.'); try { const r = await aj('/api/tecnici/add', { json: { nome: n } }); S.tecSel = r.username; await carica(); mostraAccesso(r); route(); } catch (e) { toast(e.message, 5000); } },
+  tecnuovo() { modal(`<h2>Nuovo tecnico</h2><label class="f"><span>Nome</span><input type="text" id="n_nome" placeholder="es. Mario" autofocus></label><label class="f"><span>Cognome</span><input type="text" id="n_cognome" placeholder="es. Rossi"></label><p class="mut small">Nome e cognome vanno scritti separati (anche se sono più parole). Utente e PIN vengono creati da soli. Il PIN lo vedi una volta sola: consegnalo al tecnico.</p><div class="mfoot"><button class="btn sec" data-act="chiudi">Annulla</button><button class="btn" data-act="tecok">Crea tecnico</button></div>`); $('#n_cognome').addEventListener('keydown', e => { if (e.key === 'Enter') azioni.tecok(); }); },
+  async tecok() { const n = $('#n_nome').value.trim(), c = $('#n_cognome').value.trim(); if (!n || !c) return toast('Scrivi sia il nome sia il cognome.'); try { const r = await aj('/api/tecnici/add', { json: { nome: n, cognome: c } }); S.tecSel = r.username; await carica(); mostraAccesso(r); route(); } catch (e) { toast(e.message, 5000); } },
   async tecpin(el) { if (!confirm('Generare un nuovo PIN? Quello vecchio smette di funzionare.')) return; try { mostraAccesso(await aj('/api/tecnici/pin', { json: { username: el.dataset.u } })); } catch (e) { toast(e.message, 5000); } },
   async oreriapri(el) {
     const n = nomeTec(el.dataset.u), m = el.dataset.m, mn = MESI[+m.slice(5) - 1] + ' ' + m.slice(0, 4);
