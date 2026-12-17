@@ -96,3 +96,11 @@ input.mask{-webkit-text-security:disc;text-security:disc}
 
 .lampo{color:#ff8a00;animation:lamp 1s ease-in-out infinite;font-weight:800}
 .bar.gbar.modif{background:#ffe3c2;color:#6b3a00;text-shadow:none;outline:2px solid #ff9a2e}.bar.gbar .lampo{background:#fff;border-radius:4px;padding:0 5px;text-shadow:none;font-size:11px}
+
+/* trasferta chiusa dai tecnici: striscia dorata */
+.bar.chiusa,.bar.multi.chiusa .hd{background:linear-gradient(135deg,#c99a1c,#f5d76e 48%,#b98a0f)!important;color:#3a2a00;text-shadow:none;font-weight:700}
+.bar.chiusa{border:1.5px solid #8a6a00;box-shadow:0 0 0 1px #f5d76e88,0 1px 3px #0004}
+.bar.multi.chiusa{border-color:#8a6a00}
+
+.spunta{display:inline-block;margin-top:4px;padding:2px 8px;border:1px dashed #b98a0f;border-radius:6px;font-size:12px;cursor:pointer;user-select:none}
+.spunta.on{background:#e9f7ec;border:1px solid #2e8b4a;color:#1d6b36;font-weight:600}

@@ -1,4 +1,4 @@
-const V = 'nova-gestionale-v29';
+const V = 'nova-gestionale-v31';
 const FILES = ['./', './index.html', './offline.js', './app.js', './sistema.js', './style.css', './manifest.webmanifest', './icon-192.png', './icon-512.png', './sfondo.jpg'];
 self.addEventListener('install', e => {
   // ogni file è salvato da solo: se uno non si scarica, gli altri restano comunque

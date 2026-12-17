@@ -90,6 +90,25 @@ async function carica() {
   try { S.dst = (await aj('/api/docstato')).v || {}; } catch { S.dst = S.dst || {}; }
   try { S.ric = (await aj('/api/richieste')).richieste || []; } catch { S.ric = S.ric || []; }
   try { S.ore = (await aj('/api/ore/stato')).stato || {}; } catch { S.ore = S.ore || {}; }
+  try { S.chi = (await aj('/api/trasferte/chiusura')).stato || {}; } catch { S.chi = S.chi || {}; }
+}
+// trasferta chiusa dai tecnici + file (scontrini e report ore) già su OneDrive
+function etiChi(t) {
+  const c = (S.chi || {})[t.uid]; if (!c) return '';
+  let e = '';
+  if (c.tutteChiuse) e = '🔒 Trasferta chiusa · ' + (c.fileOk ? '📂 File su OneDrive' : '⏳ File non ancora caricati');
+  else if (c.chiuse) e = `🔒 Chiusa da ${c.chiuse} di ${c.tot} tecnici`;
+  return c.inviato ? (e ? e + ' · ' : '') + '✉ Inviati al cliente' : e;
+}
+// casella di spunta per Lorenzo: i file della trasferta sono stati mandati al cliente?
+function spuntaCli(t) {
+  const c = (S.chi || {})[t.uid], on = !!(c && c.inviato);
+  return `<br><span class="spunta${on ? ' on' : ''}" data-act="cliinv" data-u="${esc(t.uid)}" title="${on ? 'Inviati' + (c.inviatoDa ? ' da ' + esc(c.inviatoDa) : '') + ' il ' + new Date(c.inviatoTs).toLocaleDateString('it-IT') + ' — clic per togliere la spunta' : 'Spunta quando hai mandato i file della trasferta al cliente'}">${on ? '☑' : '☐'} File inviati al cliente</span>`;
+}
+function warnChi(t) {
+  const c = (S.chi || {})[t.uid], e = etiChi(t);
+  const pill = e && c && c.tecnici.length ? `<br><span class="pill ${c.tutteChiuse && c.fileOk ? 'g' : 'w'}" title="${esc(c.tecnici.map(x => x.nome + ': ' + (x.chiusa ? 'chiusa' : 'ancora aperta') + ', ' + (x.fileOk ? 'file su OneDrive' : 'file non ancora caricati')).join('\n'))}">${esc(c.tutteChiuse ? e.split(' · ✉')[0] : e.split(' · ✉')[0])}</span>` : '';
+  return pill + (c && c.tutteChiuse ? spuntaCli(t) : (c && c.inviato ? spuntaCli(t) : ''));
 }
 // avviso: trasferta con più tecnici dove qualcuno non ha ancora salvato il report ore (serve per il report unico)
 function warnOre(t) {
@@ -209,11 +228,12 @@ async function pCal() {
       for (let q = l; q < l + k; q++) lanes[q] = c1;
       const g0 = giorni[c0], g1 = giorni[c1];
       const tn = (t.tecnici || []).map(u => nomeTec(u).split(' ').pop()).join(', '), cl = CONF.some(c => (c.a === t._t || c.b === t._t) && c.dal <= g1 && c.al >= g0);
-      const testa = `${cl ? '⚠ ' : ''}${t.cartella ? '' : '⚠ '}${esc(nomeTrasf(t))}${t.luogo ? ' · ' + esc(t.luogo) : ''}${tn ? ' · ' + esc(tn) : ''}`;
+      const eti = etiChi(t), chiusa = !!(S.chi && S.chi[t.uid] && S.chi[t.uid].tutteChiuse);
+      const testa = `${cl ? '⚠ ' : ''}${eti ? esc(eti) + ' · ' : ''}${t.cartella ? '' : '⚠ '}${esc(nomeTrasf(t))}${t.luogo ? ' · ' + esc(t.luogo) : ''}${tn ? ' · ' + esc(tn) : ''}`;
       const pos = (d1, d2) => { const s0 = d1 > g0 ? d1 : g0, e0 = d2 < g1 ? d2 : g1; if (s0 > e0) return ''; const i0 = giorni.indexOf(s0), i1 = giorni.indexOf(e0); return `left:${(i0 - c0) / nc * 100}%;width:${(i1 - i0 + 1) / nc * 100}%`; };
       const righe = multi ? `<div class="pr">${t.tecnici.map(u => { const p = perDi(t, u), ps = pos(p.dal, p.al); return `<div class="ln" title="${esc(nomeTec(u))}: ${fData(p.dal).slice(0, 5)}–${fData(p.al).slice(0, 5)}">${ps ? `<i style="background:${colTec(u)};${ps}"></i>` : ''}${CONF.filter(c => c.u === u && (c.a === t._t || c.b === t._t)).map(c => { const px = pos(c.dal, c.al); return px ? `<i class="x" style="${px}"></i>` : ''; }).join('')}</div>`; }).join('')}</div>` : '';
       const pres = multi ? ' — presenze: ' + t.tecnici.map(u => { const p = perDi(t, u); return nomeTec(u) + ' ' + fData(p.dal).slice(0, 5) + '–' + fData(p.al).slice(0, 5); }).join('; ') : '';
-      barre += `<div class="bar ${t.tecnici.length ? '' : 'nu'}${multi ? ' multi' : ''}${cl ? ' clash' : ''}${t.inizio < a ? ' cs' : ''}${t.fine > b ? ' ce' : ''}" data-act="tapri" data-u="${esc(t.uid)}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${l + 1}/span ${k};${multi ? '' : sfondoTrasf(t)}" title="${esc(nomeTrasf(t))} — ${esc(t.luogo || '')} — ${esc(tn || 'nessun tecnico')}${esc(pres)}${cl ? ' — ⚠ SOVRAPPOSTA' : ''}">${multi ? `<div class="hd" style="${sfondoTrasf(t)}">${testa}</div>${righe}` : testa}</div>`;
+      barre += `<div class="bar ${t.tecnici.length ? '' : 'nu'}${multi ? ' multi' : ''}${chiusa ? ' chiusa' : ''}${cl ? ' clash' : ''}${t.inizio < a ? ' cs' : ''}${t.fine > b ? ' ce' : ''}" data-act="tapri" data-u="${esc(t.uid)}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${l + 1}/span ${k};${multi ? '' : sfondoTrasf(t)}" title="${esc(nomeTrasf(t))} — ${esc(t.luogo || '')} — ${esc(tn || 'nessun tecnico')}${esc(pres)}${cl ? ' — ⚠ SOVRAPPOSTA' : ''}${eti ? ' — ' + esc(eti) : ''}">${multi ? `<div class="hd" style="${sfondoTrasf(t)}">${testa}</div>${righe}` : testa}</div>`;
     }
     h += `<div class="wk" style="min-height:${Math.max(104, 36 + lanes.length * 28)}px"><div class="bg">${giorni.map((x, i) => `<div class="${pD(x).getMonth() !== m ? 'out' : ''} ${i > 4 ? 'we' : ''} ${x === oggi ? 'oggi' : ''}" data-act="tgiorno" data-d="${x}"><b>${pD(x).getDate()}</b></div>`).join('')}</div><div class="ov">${barre}</div></div>`;
     d0 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 7);
@@ -337,7 +357,7 @@ async function pTrasf() {
   $('#view').innerHTML = `<div class="card"><table><tr><th>Periodo</th><th>Trasferta</th><th>Luogo</th><th>Tecnici</th><th>Cartella</th></tr>
     ${l.map(t => `<tr class="cl" data-act="tapri" data-u="${esc(t.uid)}"><td>${fData(t.inizio)} → ${fData(t.fine)}</td><td><b>${esc(nomeTrasf(t))}</b></td><td>${esc(t.luogo || '')}</td>
       <td>${t.tecnici.map(u => `<span class="pill" style="background:${colTec(u)};color:#fff">${esc(nomeTec(u))}${testoPer(t, u)}</span>`).join(' ') || '<span class="mut">—</span>'}</td>
-      <td>${t.cartella ? `<span class="small">${esc(t.cartella.replace(/^Trasferte\//, ''))}</span>` : '<span class="pill w">⚠ cartella non associata</span>'}${warnDoc(t)}${warnOre(t)}</td></tr>`).join('') || '<tr><td colspan=5 class="mut">Nessuna trasferta.</td></tr>'}</table></div>`;
+      <td>${t.cartella ? `<span class="small">${esc(t.cartella.replace(/^Trasferte\//, ''))}</span>` : '<span class="pill w">⚠ cartella non associata</span>'}${warnDoc(t)}${warnOre(t)}${warnChi(t)}</td></tr>`).join('') || '<tr><td colspan=5 class="mut">Nessuna trasferta.</td></tr>'}</table></div>`;
 }
 
 // ---------- file: apri / scarica / copie ----------
@@ -623,6 +643,13 @@ const azioni = {
   },
   cprev() { S.mese = new Date(S.mese.getFullYear(), S.mese.getMonth() - 1, 1); return pCal(); },
   cnext() { S.mese = new Date(S.mese.getFullYear(), S.mese.getMonth() + 1, 1); return pCal(); },
+  async cliinv(el) {
+    const uid = el.dataset.u, nuovo = !((S.chi || {})[uid] && S.chi[uid].inviato);
+    await api('/api/trasferte/inviato', { json: { uid, inviato: nuovo } });
+    S.chi = (await aj('/api/trasferte/chiusura')).stato || {};
+    toast(nuovo ? '✉ Segnato: file inviati al cliente' : 'Spunta tolta');
+    return route();
+  },
   coggi() { const d = new Date(); S.mese = new Date(d.getFullYear(), d.getMonth(), 1); return pCal(); },
   tnuova() { formTrasf(bozzaDa(null, iso(new Date()))); },
   tgiorno(el) { formTrasf(bozzaDa(null, el.dataset.d)); },
