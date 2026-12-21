@@ -104,3 +104,10 @@ input.mask{-webkit-text-security:disc;text-security:disc}
 
 .spunta{display:inline-block;margin-top:4px;padding:2px 8px;border:1px dashed #b98a0f;border-radius:6px;font-size:12px;cursor:pointer;user-select:none}
 .spunta.on{background:#e9f7ec;border:1px solid #2e8b4a;color:#1d6b36;font-weight:600}
+
+/* v37: Motion (viola), fino a tre colonne esterne sopra e Nova sotto, categoria Meeting */
+.gsplit.tri{grid-template-columns:1fr 1fr 1fr}.gsplit.tri .ncol{grid-column:1/-1;margin-top:6px}.gsplit.tri .bar{font-size:10.5px}
+@media(max-width:1100px){.gsplit.tri{grid-template-columns:1fr}}
+.bar.gbar.motion{background:#7c5cff;color:#fff}.bar.gbar.motion.mmeet{background:#5b3fd6;border-left:3px solid #c9bcff}.bar.gbar.assoc.motion{background:#e2dbff;color:#2e1a85}
+.bar.meet{background:#0b8fbf;color:#fff;border:0;border-left:3px solid #7fe0ff;font-size:11px;cursor:pointer}
+.mtog{gap:8px;margin:4px 0 12px;padding:8px 10px;border:1px solid rgba(24,192,255,.35);border-radius:8px;background:rgba(24,192,255,.07);cursor:pointer}

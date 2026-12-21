@@ -86,7 +86,7 @@ const nomeTec = u => (S.tec.find(t => t.username === u) || { name: u }).name;
 const nomeTrasf = t => t.senza_nome ? `Trasferta ${fData(t.inizio).slice(0, 5)}–${fData(t.fine).slice(0, 5)}` : t.nome;
 async function carica() {
   const [a, b] = await Promise.all([aj('/api/trasferte?tutte=1'), aj('/api/tecnici')]);
-  S.tr = a.trasferte || []; S.tec = b.tecnici || []; assegnaColori(S.tec);
+  S.tr = a.trasferte || []; S.tec = b.tecnici || []; assegnaColori(S.tec); S.meet = null;      // i meeting si rileggono col calendario
   try { S.dst = (await aj('/api/docstato')).v || {}; } catch { S.dst = S.dst || {}; }
   try { S.ric = (await aj('/api/richieste')).richieste || []; } catch { S.ric = S.ric || []; }
   try { S.ore = (await aj('/api/ore/stato')).stato || {}; } catch { S.ore = S.ore || {}; }
@@ -209,10 +209,12 @@ const testoConf = c => `<b>${esc(nomeTec(c.u))}</b>: «${esc(nomeTrasf(c.a))}» 
 const testoPer = (t, u) => { const p = t.periodi && t.periodi[u]; return p ? ` <small>(${fData(p.dal).slice(0, 5)}–${fData(p.al).slice(0, 5)})</small>` : ''; };
 
 // ---------- calendario ----------
-const PROV = { google: { nome: 'Google', titolo: '🗓 Google Calendar' }, outlook: { nome: 'Outlook', titolo: '📨 Outlook Calendar' } };
+const PROV = { google: { nome: 'Google', titolo: '🗓 Google Calendar' }, outlook: { nome: 'Outlook', titolo: '📨 Outlook Calendar' }, motion: { nome: 'Motion', titolo: '⚡ Motion' } };
 async function pCal() {
   if (!S.gcfg) { try { S.gcfg = (await aj('/api/gcal/config')).cal || []; } catch { S.gcfg = []; } }
-  const provs = ['google', 'outlook'].filter(p => S.gcfg.some(c => c.prov === p)), aperte = S.src || [];
+  if (!S.mcfg) { try { S.mcfg = await aj('/api/motion/config'); } catch { S.mcfg = { configurato: false }; } }      // Worker vecchio: niente Motion
+  if (!S.meet) { try { S.meet = (await aj('/api/meeting')).meeting || []; } catch { S.meet = []; } }
+  const provs = ['google', 'outlook', 'motion'].filter(p => p === 'motion' ? S.mcfg.configurato : S.gcfg.some(c => c.prov === p)), aperte = S.src || [];
   const y = S.mese.getFullYear(), m = S.mese.getMonth();
   intest(`${MESI[m]} ${y}`, `<button class="btn sec" data-act="cprev">◀</button><button class="btn sec" data-act="coggi">Oggi</button><button class="btn sec" data-act="cnext">▶</button>${provs.length ? provs.map(p => `<button class="btn sec" data-act="gsplit" data-p="${p}">${aperte.includes(p) ? '✕ Chiudi' : '🗓 Affianca'} ${PROV[p].nome}</button>`).join('') : '<button class="btn sec" data-act="gnoncoll">🗓 Calendari esterni</button>'}<button class="btn" data-act="tnuova">+ Nuova trasferta</button>`);
   const primo = new Date(y, m, 1), inizio = new Date(y, m, 1 - ((primo.getDay() + 6) % 7)), ultimoG = iso(new Date(y, m + 1, 0)), oggi = iso(new Date());
@@ -235,34 +237,42 @@ async function pCal() {
       const pres = multi ? ' — presenze: ' + t.tecnici.map(u => { const p = perDi(t, u); return nomeTec(u) + ' ' + fData(p.dal).slice(0, 5) + '–' + fData(p.al).slice(0, 5); }).join('; ') : '';
       barre += `<div class="bar ${t.tecnici.length ? '' : 'nu'}${multi ? ' multi' : ''}${chiusa ? ' chiusa' : ''}${cl ? ' clash' : ''}${t.inizio < a ? ' cs' : ''}${t.fine > b ? ' ce' : ''}" data-act="tapri" data-u="${esc(t.uid)}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${l + 1}/span ${k};${multi ? '' : sfondoTrasf(t)}" title="${esc(nomeTrasf(t))} — ${esc(t.luogo || '')} — ${esc(tn || 'nessun tecnico')}${esc(pres)}${cl ? ' — ⚠ SOVRAPPOSTA' : ''}${eti ? ' — ' + esc(eti) : ''}">${multi ? `<div class="hd" style="${sfondoTrasf(t)}">${testa}</div>${righe}` : testa}</div>`;
     }
+    for (const mt of (S.meet || []).filter(x => x.data >= a && x.data <= b).sort((p, q) => (p.data + p.dalle) < (q.data + q.dalle) ? -1 : 1)) {      // categoria Meeting (v37): etichetta di un giorno
+      const c0 = giorni.indexOf(mt.data); let l = 0; while ((lanes[l] ?? -1) >= c0) l++; lanes[l] = c0;
+      const tr = mt.uid ? S.tr.find(t => t.uid === mt.uid) : null;
+      barre += `<div class="bar meet" data-act="mapri" data-m="${esc(mt.id)}" style="grid-column:${c0 + 1}/${c0 + 2};grid-row:${l + 1}" title="🤝 Meeting ${fData(mt.data)} ${esc(mt.dalle)}${mt.alle ? '–' + esc(mt.alle) : ''} — ${esc(mt.titolo)}${tr ? ' — trasferta «' + esc(nomeTrasf(tr)) + '»' : ' — nessuna trasferta collegata'}">🤝 ${esc(mt.dalle)} ${esc(mt.titolo)}</div>`;
+    }
     h += `<div class="wk" style="min-height:${Math.max(104, 36 + lanes.length * 28)}px"><div class="bg">${giorni.map((x, i) => `<div class="${pD(x).getMonth() !== m ? 'out' : ''} ${i > 4 ? 'we' : ''} ${x === oggi ? 'oggi' : ''}" data-act="tgiorno" data-d="${x}"><b>${pD(x).getDate()}</b></div>`).join('')}</div><div class="ov">${barre}</div></div>`;
     d0 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 7);
   }
   const senzaCart = S.tr.filter(t => !t.cartella).length, vis = CONF.filter(c => c.dal <= ultimoG && c.al >= iso(primo));
-  const novaH = `<div class="leg">${S.tec.map(t => `<span><i class="dot" style="background:${colTec(t.username)}"></i>${esc(t.name)}</span>`).join('') || '<span class="mut">Nessun tecnico: aggiungili dalla pagina Tecnici.</span>'}<span><i class="dot" style="background:repeating-linear-gradient(45deg,#8a949c,#8a949c 3px,#aab3ba 3px,#aab3ba 6px)"></i>senza tecnico</span><span class="mut">⚠ cartella non associata${senzaCart ? ` (${senzaCart})` : ''}</span></div>
+  const novaH = `<div class="leg">${S.tec.map(t => `<span><i class="dot" style="background:${colTec(t.username)}"></i>${esc(t.name)}</span>`).join('') || '<span class="mut">Nessun tecnico: aggiungili dalla pagina Tecnici.</span>'}<span><i class="dot" style="background:repeating-linear-gradient(45deg,#8a949c,#8a949c 3px,#aab3ba 3px,#aab3ba 6px)"></i>senza tecnico</span>${(S.meet || []).length ? '<span><i class="dot" style="background:#0b8fbf"></i>🤝 meeting</span>' : ''}<span class="mut">⚠ cartella non associata${senzaCart ? ` (${senzaCart})` : ''}</span></div>
     ${vis.length ? `<div class="warnbox">⚠ <b>${vis.length} ${vis.length === 1 ? 'sovrapposizione' : 'sovrapposizioni'}</b> in questo mese (le trasferte coinvolte lampeggiano). Non blocca nulla: puoi lasciare tutto così finché non le sistemi.<br>${vis.map(c => `<a class="cl" style="cursor:pointer" data-act="tapri" data-u="${esc(c.a.uid)}">${testoConf(c)}</a>`).join('<br>')}</div>` : ''}
     <div class="cal"><div class="dow">${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map(x => `<div>${x}</div>`).join('')}</div>${h}</div>`;
   const srcs = provs.filter(p => (S.src || []).includes(p));        // ordine fisso: Google a sinistra, Outlook a destra
   if (!srcs.length) { $('#view').innerHTML = novaH; return; }
   const anim = S.splitAnim || ''; S.splitAnim = ''; const dual = srcs.length > 1, nuovo = anim.startsWith('new:') ? anim.slice(4) : (anim === 'single' && srcs[0]) || '';
-  $('#view').innerHTML = `<div class="gsplit${dual ? ' dual' : ''}${anim === 'single' && !dual ? ' ini' : ''}${anim ? ' enter' : ''}${anim === 'rel' ? ' rel' : ''}">${srcs.map(p => `<div class="gcol${p === nuovo ? ' gnew' : ''}"><h3 class="sth">${PROV[p].titolo} <small class="mut">— sola lettura · clic su un evento per importarlo</small></h3><div id="col_${p}"><div class="card mut">Carico ${PROV[p].nome}…</div></div></div>`).join('')}<div class="ncol"><h3 class="sth">📅 Calendario Nova</h3>${novaH}</div></div>`;
+  $('#view').innerHTML = `<div class="gsplit${dual ? ' dual' : ''}${srcs.length > 2 ? ' tri' : ''}${anim === 'single' && !dual ? ' ini' : ''}${anim ? ' enter' : ''}${anim === 'rel' ? ' rel' : ''}">${srcs.map(p => `<div class="gcol${p === nuovo ? ' gnew' : ''}"><h3 class="sth">${PROV[p].titolo} <small class="mut">— sola lettura · clic su un evento per importarlo</small>${p === 'motion' ? ' <button class="btn sec sm" data-act="maggiorna" title="Rilegge Motion (al massimo una volta al minuto)">↻ Aggiorna</button>' : ''}</h3><div id="col_${p}"><div class="card mut">Carico ${PROV[p].nome}…</div></div></div>`).join('')}<div class="ncol"><h3 class="sth">📅 Calendario Nova</h3>${novaH}</div></div>`;
   if (anim === 'single' && !dual) requestAnimationFrame(() => requestAnimationFrame(() => { const sp = document.querySelector('.gsplit'); if (sp) sp.classList.remove('ini'); }));
   S.gev = {};
-  await Promise.all(srcs.map(async p => { const h2 = await gcalGrid(y, m, p), cg = document.getElementById('col_' + p); if (cg) cg.innerHTML = h2; }));
+  await Promise.all(srcs.map(async p => { const h2 = await gcalGrid(y, m, p, p === 'motion' && S.mForza), cg = document.getElementById('col_' + p); if (cg) cg.innerHTML = h2; })); S.mForza = false;
 }
 // calendario Google affiancato (sola lettura): gli eventi si importano come trasferte NON assegnate
-async function gcalGrid(y, m, prov) {
+async function gcalGrid(y, m, prov, forza) {
   const primo = new Date(y, m, 1), inizio = new Date(y, m, 1 - ((primo.getDay() + 6) % 7)), ultimoG = iso(new Date(y, m + 1, 0)), oggi = iso(new Date());
-  let r; try { r = await aj('/api/gcal/eventi?prov=' + prov + '&da=' + iso(inizio) + '&a=' + addD(ultimoG, 7)); } catch (e) { return `<div class="card err">${esc(e.message)}</div>`; }
-  if (!r.configurato) return `<div class="card">Nessun calendario ${PROV[prov].nome} collegato. Vai in <a href="#/imp">Impostazioni → Calendari esterni</a>.</div>`;
+  const mo = prov === 'motion';      // Motion (v37): attività + meeting del calendario sincronizzato con Motion, letti dal Worker con la chiave API
+  let r; try { r = await aj(mo ? '/api/motion/eventi?da=' + iso(inizio) + '&a=' + addD(ultimoG, 7) + (forza ? '&forza=1' : '') : '/api/gcal/eventi?prov=' + prov + '&da=' + iso(inizio) + '&a=' + addD(ultimoG, 7)); } catch (e) { return `<div class="card err">${esc(e.message)}</div>`; }
+  if (!r.configurato) return `<div class="card">${mo ? 'Motion non è collegato' : 'Nessun calendario ' + PROV[prov].nome + ' collegato'}. Vai in <a href="#/imp">Impostazioni → Calendari esterni</a>.</div>`;
   const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const simili = (ne, n2) => ne.length > 2 && n2.length > 2 && (n2.includes(ne) || ne.includes(n2));
   for (const e of r.eventi) {                                                   // assoc = abbinato a una trasferta Nova; sovr = si sovrappone a trasferte Nova non abbinate
+    if (e.meeting) { e.gia = 'meet'; continue; }                                 // già importato come meeting
     if (e.importata) {                                                           // abbinato: «associata» se le date coincidono con la trasferta Nova (o con quelle già accettate), altrimenti «modificata»
       const tr = S.tr.find(t => t.uid === e.importata); e.tr = tr || null; e.giaNome = nomeTrasf(tr || {});
       const uguale = !tr || (tr.inizio === e.inizio && tr.fine === e.fine) || (e.ack && e.ack.inizio === e.inizio && e.ack.fine === e.fine);
       e.gia = uguale ? 'assoc' : 'mod'; continue;
     }
+    if (e.tipo === 'meeting') continue;                                          // i meeting non sono trasferte: niente avviso di sovrapposizione
     const ne = norm(e.titolo);
     e.cands = S.tr.filter(t => !(t.ext && t.ext[e.prov]) && t.inizio <= e.fine && t.fine >= e.inizio && ((t.inizio === e.inizio && t.fine === e.fine) || simili(ne, norm(nomeTrasf(t))) || (e.tec || []).some(u => (t.tecnici || []).includes(u))))
       .sort((p, q) => ((q.inizio === e.inizio && q.fine === e.fine) - (p.inizio === e.inizio && p.fine === e.fine)) || (simili(ne, norm(nomeTrasf(q))) - simili(ne, norm(nomeTrasf(p)))));
@@ -275,15 +285,40 @@ async function gcalGrid(y, m, prov) {
     for (const e of r.eventi.filter(e => e.inizio <= b && e.fine >= a)) {
       const c0 = Math.max(0, giorni.indexOf(e.inizio < a ? a : e.inizio)), c1 = giorni.indexOf(e.fine > b ? b : e.fine);
       let l = 0; while ((lanes[l] ?? -1) >= c0) l++; lanes[l] = c1;
-      const cls = e.gia === 'assoc' ? ' assoc' : e.gia === 'sovr' ? ' ovl' : e.gia === 'mod' ? ' modif' : '', et = e.gia === 'assoc' ? '<b class="okl">✓ associata</b> ' : e.gia === 'sovr' ? '<b class="lamp">⚠ sovrapposta</b> ' : e.gia === 'mod' ? '<b class="lampo">⚠ trasferta modificata</b> ' : '';
-      barre += `<div class="bar gbar ${prov}${cls}${e.inizio < a ? ' cs' : ''}${e.fine > b ? ' ce' : ''}" data-act="gimp" data-g="${esc(e.id)}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${l + 1}" title="${esc(e.titolo)} — ${esc(e.cal.join(', '))}${e.gia === 'mod' ? ' — date cambiate rispetto alla trasferta «' + esc(e.giaNome) + '»' : e.gia === 'assoc' ? ' — associata a «' + esc(e.giaNome) + '»' : e.gia === 'sovr' ? ' — si sovrappone a «' + esc(e.cands[0] ? nomeTrasf(e.cands[0]) : '') + '»' : ''}">${et}${esc(e.titolo)}</div>`;
+      const cls = e.gia === 'assoc' || e.gia === 'meet' ? ' assoc' : e.gia === 'sovr' ? ' ovl' : e.gia === 'mod' ? ' modif' : '', et = e.gia === 'meet' ? '<b class="okl">✓ meeting</b> ' : e.gia === 'assoc' ? '<b class="okl">✓ associata</b> ' : e.gia === 'sovr' ? '<b class="lamp">⚠ sovrapposta</b> ' : e.gia === 'mod' ? '<b class="lampo">⚠ trasferta modificata</b> ' : '';
+      const ora = e.h1 ? `${esc(e.h1)}${e.h2 ? '–' + esc(e.h2) : ''} ` : '', ico = e.tipo === 'meeting' ? '🤝 ' : '', chi = (e.chi || []).length ? ' · ' + esc(e.chi.join(', ')) : '';
+      barre += `<div class="bar gbar ${prov}${e.tipo === 'meeting' ? ' mmeet' : ''}${cls}${e.inizio < a ? ' cs' : ''}${e.fine > b ? ' ce' : ''}" data-act="gimp" data-g="${esc(e.id)}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${l + 1}" title="${ico}${ora}${esc(e.titolo)}${chi} — ${esc(e.cal.join(', '))}${e.stato ? ' — stato: ' + esc(e.stato) : ''}${e.scadenza ? ' — scadenza ' + fData(e.scadenza) : ''}${e.gia === 'meet' ? ' — già importato come meeting' : e.gia === 'mod' ? ' — date cambiate rispetto alla trasferta «' + esc(e.giaNome) + '»' : e.gia === 'assoc' ? ' — associata a «' + esc(e.giaNome) + '»' : e.gia === 'sovr' ? ' — si sovrappone a «' + esc(e.cands[0] ? nomeTrasf(e.cands[0]) : '') + '»' : ''}">${et}${ico}${ora}${esc(e.titolo)}${chi}</div>`;
     }
     h += `<div class="wk" style="min-height:${Math.max(104, 36 + lanes.length * 28)}px"><div class="bg">${giorni.map((x, i) => `<div class="${pD(x).getMonth() !== m ? 'out' : ''} ${i > 4 ? 'we' : ''} ${x === oggi ? 'oggi' : ''}" style="cursor:default"><b>${pD(x).getDate()}</b></div>`).join('')}</div><div class="ov">${barre}</div></div>`;
     d0 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 7);
   }
-  const dg = r.diag || {}, riep = `Letti nel calendario: ${dg.interi ?? 0} eventi a giorno intero o su più giorni (in tutte le date), ${dg.orari ?? 0} appuntamenti orari (esclusi per riservatezza), ${r.ricorrenti_ignorati || 0} ricorrenti (ignorati).`;
+  if (mo) {
+    const av = [...(r.errori || []).map(x => '⚠ ' + esc(x)), !r.meetingCal ? 'I meeting non si vedono: in <a href="#/imp">Impostazioni → Motion</a> scegli il calendario Google/Outlook sincronizzato con Motion.' : '', !r.eventi.length ? 'Nessuna attività o meeting in questo periodo.' : ''].filter(Boolean);
+    return `${av.length ? `<div class="warnbox">${av.join('<br>')}</div>` : ''}<div class="cal"><div class="dow">${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map(x => `<div>${x}</div>`).join('')}</div>${h}</div><p class="mut small">Attività di Motion non completate (dal primo all'ultimo giorno in cui Motion le ha programmate, con chi le fa) e 🤝 meeting${r.meetingCal ? ' del calendario «' + esc(r.meetingCal) + '»' : ''} con l'orario. Clic per importare: come <b>trasferta</b> oppure, con la spunta <b>🤝 È un meeting</b>, come meeting collegato a una trasferta (i tecnici ricevono l'avviso). Motion si rilegge ogni 10 minuti circa; «↻ Aggiorna» per farlo subito. <b class="okl">✓ meeting</b> / <b class="okl">✓ associata</b> = già importato.</p>`;
+  }
+  const dg = r.diag || {}, riep =`Letti nel calendario: ${dg.interi ?? 0} eventi a giorno intero o su più giorni (in tutte le date), ${dg.orari ?? 0} appuntamenti orari (esclusi per riservatezza), ${r.ricorrenti_ignorati || 0} ricorrenti (ignorati).`;
   const av = [...(r.errori || []).map(x => '⚠ ' + esc(x)), !r.eventi.length ? 'Nessun evento a giorno intero in questo periodo. ' + esc(riep) : '', r.ricorrenti_ignorati && r.eventi.length ? `${r.ricorrenti_ignorati} eventi ricorrenti ignorati` : ''].filter(Boolean);
   return `${av.length ? `<div class="warnbox">${av.join('<br>')}</div>` : ''}<div class="cal"><div class="dow">${['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].map(x => `<div>${x}</div>`).join('')}</div>${h}</div><p class="mut small">Si vedono solo eventi a giorno intero o su più giorni (gli appuntamenti orari restano privati). Gli eventi uguali in più calendari compaiono una volta sola. <b class="okl">✓ associata</b> = già abbinata a una trasferta Nova · <b class="lampo">⚠ trasferta modificata</b> = abbinata ma le date dell'evento sono cambiate: allinea Nova o segna come ok · grigio con <b class="lamp">⚠ sovrapposta</b> = c'è già qualcosa di simile in Nova: aprilo per abbinarla o importarla comunque.<br>${esc(riep)}</p>`;
+}
+
+// ---------- meeting (v37): importazione con spunta «È un meeting» e scheda del meeting ----------
+// finestra d'importazione di un evento esterno: la spunta passa da «nuova trasferta» a «meeting collegato a una trasferta»
+function modalImp(e, html) {
+  const def = !!(e.h1 || e.tipo === 'meeting'), i = html.indexOf('</h2>') + 5;          // appuntamenti con orario: proposti già come meeting
+  modal(`${html.slice(0, i)}<label class="row mtog"><input type="checkbox" id="g_meet" data-act="gmeettog"${def ? ' checked' : ''}> 🤝 <b>È un meeting</b> <span class="mut small">— lo colleghi a una trasferta invece di crearne una nuova</span></label>
+    <div id="g_tr"${def ? ' hidden' : ''}>${html.slice(i)}</div><div id="g_me"${def ? '' : ' hidden'}>${formMeeting(null, e)}</div>`);
+}
+function formMeeting(m, e) {
+  const data = m ? m.data : e.inizio, dalle = m ? m.dalle : (e.h1 || '09:00'), alle = m ? m.alle : (e.h2 || ''), titolo = m ? m.titolo : e.titolo, oggi = iso(new Date());
+  const dentro = t => t.inizio <= data && t.fine >= data;
+  const tr = S.tr.filter(t => t.fine >= oggi || dentro(t) || (m && t.uid === m.uid)).sort((p, q) => (dentro(q) - dentro(p)) || (p.inizio < q.inizio ? -1 : 1));      // prima le trasferte che comprendono quel giorno
+  const sel = m ? m.uid : (tr[0] && dentro(tr[0]) ? tr[0].uid : '');
+  const opz = tr.map(t => `<option value="${esc(t.uid)}"${t.uid === sel ? ' selected' : ''}>${esc(nomeTrasf(t))} · ${fData(t.inizio).slice(0, 5)}–${fData(t.fine).slice(0, 5)} · ${(t.tecnici || []).length ? esc(t.tecnici.map(u => nomeTec(u).split(' ').pop()).join(', ')) : 'senza tecnici'}</option>`).join('');
+  return `<label class="f"><span>Titolo</span><input type="text" id="m_tit" value="${esc(titolo)}"></label>
+    <div style="display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:10px"><label class="f"><span>Giorno</span><input type="date" id="m_data" value="${esc(data)}"></label><label class="f"><span>Dalle</span><input type="time" id="m_dalle" step="300" value="${esc(dalle)}"></label><label class="f"><span>Alle (facoltativo)</span><input type="time" id="m_alle" step="300" value="${esc(alle)}"></label></div>
+    <label class="f"><span>Trasferta collegata</span><select id="m_uid">${opz}<option value=""${sel ? '' : ' selected'}>— nessuna trasferta (solo nel calendario Nova) —</option></select></label>
+    <label class="row small" style="margin:-4px 0 12px"><input type="checkbox" id="m_avv" checked> Avvisa con una notifica i tecnici della trasferta${m ? ' (solo se cambiano giorno, orario, titolo o trasferta)' : ''}</label>
+    <div class="mfoot">${m ? `<button class="btn red" data-act="mdel" data-m="${esc(m.id)}">Elimina</button>` : ''}<span class="sp"></span><button class="btn sec" data-act="chiudi">Annulla</button><button class="btn" data-act="msalva" data-m="${m ? esc(m.id) : ''}" data-g="${e ? esc(e.id) : ''}">${m ? 'Salva' : '🤝 Importa meeting'}</button></div>`;
 }
 
 // ---------- trasferta (crea / modifica) ----------
@@ -535,7 +570,7 @@ async function pLog() {
 async function pImp() {
   intest('Impostazioni');
   let c = {}, ping = {}; try { c = await aj('/api/config'); } catch {} try { ping = await aj('/api/ping'); } catch {}
-  const dir = await idbGet('dir').catch(() => null); let gc = []; try { gc = (await aj('/api/gcal/config')).cal; } catch {}
+  const dir = await idbGet('dir').catch(() => null); let gc = [], mc = {}; try { gc = (await aj('/api/gcal/config')).cal; } catch {} try { mc = await aj('/api/motion/config'); } catch {}
   $('#view').innerHTML = `<div class="card"><h3>📁 Copie dei rapporti</h3><p class="mut small">I tasti “⧉ OneDrive” e “⧉ PC” nelle schede dei tecnici e nell'archivio copiano il file qui.</p>
     <div class="row" style="margin-bottom:10px"><div class="sp"><b>Cartella OneDrive:</b> ${c.copia_dest ? `<code>${esc(c.copia_dest)}</code>` : '<span class="pill w">non impostata</span>'}</div><button class="btn sec sm" data-act="idest">Scegli…</button>${c.copia_dest ? '<button class="btn sec sm" data-act="idestx">Togli</button>' : ''}</div>
     <div class="row"><div class="sp"><b>Cartella del PC:</b> ${dir ? `<code>${esc(dir.name)}</code>` : '<span class="pill w">non impostata</span>'} ${window.showDirectoryPicker ? '' : '<span class="mut small">(serve Chrome o Edge)</span>'}</div><button class="btn sec sm" data-act="ipc" ${window.showDirectoryPicker ? '' : 'disabled'}>Scegli…</button>${dir ? '<button class="btn sec sm" data-act="ipcx">Togli</button>' : ''}</div></div>
@@ -543,6 +578,12 @@ async function pImp() {
     <div class="card"><div class="row"><h3 class="sp" style="margin:0">🗓 Calendari esterni: Google e Outlook</h3><button class="btn" data-act="gcnuovo" title="Collega un calendario">＋ Aggiungi calendario</button></div>
       <p class="mut small">Puoi collegare <b>quanti calendari vuoi</b> (fino a 12), anche più calendari — Google e Outlook — per lo stesso tecnico. Nova li legge in <b>sola lettura</b> (non scrive mai su Google né su Outlook) e riconosce da solo se l'indirizzo è di Google o di Outlook. Per ogni calendario puoi scegliere il tecnico a cui appartiene: le trasferte importate da quel calendario vengono <b>assegnate in automatico a quel tecnico</b> (poi le modifichi come sempre). Con “nessuno” l'evento si importa senza tecnici. L'indirizzo segreto resta nel server e non viene più mostrato.</p>
       ${gc.map(c => `<div class="row" style="margin:8px 0;gap:10px"><div class="sp">✅ <b>${esc(c.nome)}</b> <span class="pill ${c.prov === 'outlook' ? 'w' : 'g'}">${c.prov === 'outlook' ? 'Outlook' : 'Google'}</span></div><select data-act="gcset" data-i="${esc(c.id)}" style="max-width:230px"><option value="">Nessun tecnico</option>${S.tec.map(t => `<option value="${esc(t.username)}"${c.tecnico === t.username ? ' selected' : ''}>${esc(t.name)}</option>`).join('')}</select><button class="btn sec sm" data-act="gcmod" data-i="${esc(c.id)}" data-n="${esc(c.nome)}" data-t="${esc(c.tecnico || '')}" data-p="${esc(c.prov || 'google')}">✎ Modifica</button><button class="btn sec sm" data-act="gcdel" data-i="${esc(c.id)}" data-n="${esc(c.nome)}">Scollega</button></div>`).join('') || '<p class="mut small">Nessun calendario collegato.</p>'}</div>
+    <div class="card"><div class="row"><h3 class="sp" style="margin:0">⚡ Motion <small class="mut">(prova)</small></h3>${mc.configurato ? '<span class="pill g">✅ collegato</span>' : '<span class="pill w">non collegato</span>'}</div>
+      <p class="mut small">Nova legge da Motion, in <b>sola lettura</b>, le <b>attività non completate</b> (con chi le fa) e — dal calendario Google o Outlook sincronizzato con Motion — i <b>meeting con l'orario</b>. Si vedono nel calendario con «🗓 Affianca Motion», accanto a Google e Outlook. Cliccando un meeting lo puoi importare con la spunta «🤝 È un meeting» e collegarlo a una trasferta: i tecnici ricevono l'avviso.</p>
+      <p class="mut small"><b>Come avere la chiave:</b> in Motion apri <i>Settings</i> → <i>API</i> → <b>Create API key</b>, copia la chiave (Motion la mostra <b>una volta sola</b>) e incollala qui sotto. La chiave resta nel server e non viene più mostrata.<br><b>Per i meeting:</b> collega prima, qui sopra con «＋ Aggiungi calendario», il calendario Google o Outlook che Motion usa (il suo indirizzo segreto iCal), poi sceglilo nell'elenco qui sotto. I suoi appuntamenti con orario compaiono <b>solo</b> nella colonna Motion.</p>
+      <label class="f"><span>Chiave API di Motion</span><input type="text" id="mo_key" class="mask" name="motion-key" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="${mc.configurato ? 'Vuoto = mantieni la chiave attuale' : 'Incolla qui la chiave di Motion'}"></label><label class="row small" style="margin:-4px 0 10px"><input type="checkbox" data-act="gmostra" data-t="mo_key"> Mostra la chiave incollata (per controllare)</label>
+      <label class="f"><span>Calendario dei meeting (quello sincronizzato con Motion)</span><select id="mo_cal"><option value="">Nessuno: solo le attività</option>${gc.map(c => `<option value="${esc(c.id)}"${mc.cal === c.id ? ' selected' : ''}>${esc(c.nome)} (${c.prov === 'outlook' ? 'Outlook' : 'Google'})</option>`).join('')}</select></label>
+      <div class="row" style="gap:8px"><button class="btn" data-act="mset">${mc.configurato ? 'Salva' : 'Collega Motion'}</button>${mc.configurato ? '<button class="btn sec" data-act="mscollega">Scollega</button>' : ''}</div></div>
     <div class="card"><h3>🔌 Connessione</h3><div class="small">Server: <code>${esc(url())}</code> · versione Worker ${esc(ping.v ?? '?')}</div><div style="margin-top:8px"><button class="btn sec sm" data-act="itest">Prova le notifiche sul mio telefono</button></div></div>
     <div class="card"><h3>🛠 Sistema e modifiche</h3><p class="mut small">Il resoconto completo di come funziona il sistema, da dare a Claude per chiedere modifiche alle app.</p><button class="btn" data-act="sismod">✏️ Modifica…</button> <button class="btn sec" data-act="sisvedi">Leggi il resoconto</button></div>`;
 }
@@ -573,7 +614,8 @@ const azioni = {
   gnoncoll() { location.hash = '#/imp'; toast('Collega un calendario Google o Outlook da “Calendari esterni”.', 4500); },
   gimp(el) {
     const e = (S.gev || {})[el.dataset.g]; if (!e) return;
-    const per = `Dal <b>${fData(e.inizio)}</b> al <b>${fData(e.fine)}</b>${e.luogo ? ' · ' + esc(e.luogo) : ''}`, chi = `<p class="mut small">Presente nei calendari: ${esc(e.cal.join(', '))}</p>`;
+    if (e.gia === 'meet') return azioni.mapri({ dataset: { m: e.meeting } });          // già importato come meeting: si apre quello
+    const per = `${e.inizio === e.fine ? `Il <b>${fData(e.inizio)}</b>` : `Dal <b>${fData(e.inizio)}</b> al <b>${fData(e.fine)}</b>`}${e.h1 ? ` · <b>${esc(e.h1)}${e.h2 ? '–' + esc(e.h2) : ''}</b>` : ''}${e.luogo ? ' · ' + esc(e.luogo) : ''}${(e.chi || []).length ? ' · ' + esc(e.chi.join(', ')) : ''}`, chi = `<p class="mut small">Presente nei calendari: ${esc(e.cal.join(', '))}</p>`;
     if (e.gia === 'mod') {
       const t = e.tr, ack = e.ack ? `${fData(e.ack.inizio)} → ${fData(e.ack.fine)}` : 'non registrate';
       return modal(`<h2>🗓 ${esc(e.titolo)}</h2><p>${per}</p>${chi}
@@ -584,12 +626,12 @@ const azioni = {
     }
     if (e.gia === 'assoc') return modal(`<h2>🗓 ${esc(e.titolo)}</h2><p>${per}</p>${chi}<p><span class="pill g">✓ associata a «${esc(e.giaNome)}»</span></p>
       <div class="mfoot"><button class="btn sec" data-act="tapri" data-u="${esc(e.importata)}">Apri la trasferta</button><button class="btn sec" data-act="gsepara" data-u="${esc(e.importata)}" data-p="${esc(e.prov)}">Separa</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Chiudi</button></div>`);
-    if (e.gia === 'sovr') return modal(`<h2>🗓 ${esc(e.titolo)}</h2><p>${per}</p>${chi}
+    if (e.gia === 'sovr') return modalImp(e, `<h2>🗓 ${esc(e.titolo)}</h2><p>${per}</p>${chi}
       <div class="warnbox"><b class="lamp">⚠ Si sovrappone a ${e.cands.length === 1 ? 'questa trasferta' : 'queste trasferte'} già in Nova:</b>
       ${e.cands.map(t => `<div class="row" style="gap:8px;margin:6px 0"><div class="sp"><b>${esc(nomeTrasf(t))}</b><br><span class="small mut">${fData(t.inizio)} → ${fData(t.fine)}${(t.tecnici || []).length ? ' · ' + esc(t.tecnici.map(nomeTec).join(', ')) : ' · senza tecnico'}</span></div><button class="btn sm" data-act="gabbina" data-u="${esc(t.uid)}" data-g="${esc(e.id)}">✔ Abbina</button><button class="btn sec sm" data-act="tapri" data-u="${esc(t.uid)}">Apri</button></div>`).join('')}</div>
       <p class="small"><b>Abbina</b> se è la stessa trasferta: nel calendario Google risulterà <b class="okl">✓ associata</b> e non verrà duplicata. Se è un'altra trasferta puoi <b>importarla comunque</b> come nuova.</p>
       <div class="mfoot"><button class="btn sec" data-act="gimpok" data-g="${esc(e.id)}">Importa comunque come nuova</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Chiudi</button></div>`);
-    modal(`<h2>🗓 ${esc(e.titolo)}</h2><p>${per}</p>${chi}
+    modalImp(e, `<h2>🗓 ${esc(e.titolo)}</h2><p>${per}</p>${chi}
       <p>${(e.tec || []).length ? 'Verrà creata una trasferta <b>assegnata a ' + esc(e.tec.map(nomeTec).join(', ')) + '</b> (senza cartella): resta modificabile come sempre.' : 'Verrà creata una trasferta <b>non assegnata</b> (senza tecnici e senza cartella): poi la completi tu in Nova.'}</p>
       <div class="mfoot"><button class="btn" data-act="gimpok" data-g="${esc(e.id)}">Importa in Nova</button><span class="sp"></span><button class="btn sec" data-act="chiudi">Annulla</button></div>`);
   },
@@ -615,6 +657,32 @@ const azioni = {
   async gimpok(el) {
     const e = (S.gev || {})[el.dataset.g]; if (!e) return;
     try { await aj('/api/assegna', { json: { nome: e.titolo, inizio: e.inizio, fine: e.fine, luogo: e.luogo, tecnici: (e.tec || []).filter(u => S.tec.some(t => t.username === u)), gid: e.id, prov: e.prov } }); chiudi(); await carica(); route(); toast((e.tec || []).length ? 'Importata e assegnata.' : 'Importata: trasferta non assegnata.'); } catch (x) { toast(x.message, 6000); }
+  },
+  // ---- meeting (v37) ----
+  gmeettog(el) { const on = el.checked, a = document.getElementById('g_tr'), b = document.getElementById('g_me'); if (a) a.hidden = on; if (b) b.hidden = !on; setTimeout(() => { el.checked = on; }); },
+  mapri(el) {
+    const m = (S.meet || []).find(x => x.id === el.dataset.m); if (!m) return toast('Meeting non trovato: ricarica la pagina.');
+    modal(`<h2>🤝 Meeting</h2>${formMeeting(m, null)}`);
+  },
+  async msalva(el) {
+    const e = el.dataset.g ? (S.gev || {})[el.dataset.g] : null, titolo = $('#m_tit').value.trim(), data = $('#m_data').value, dalle = $('#m_dalle').value, alle = $('#m_alle').value, uid = $('#m_uid').value, avvisa = $('#m_avv').checked;
+    if (!titolo || !data || !dalle) return toast('Scrivi titolo, giorno e ora di inizio.');
+    if (alle && alle <= dalle) return toast('L\'ora di fine deve essere dopo quella di inizio.');
+    const r = await aj('/api/meeting/salva', { json: { id: el.dataset.m || '', titolo, data, dalle, alle, uid, avvisa, ...(e ? { luogo: e.luogo || '', src: { prov: e.prov, gid: e.id } } : {}) } });
+    chiudi(); S.meet = null; toast(r.avvisati ? `Meeting salvato: ${r.avvisati === 1 ? 'avvisato 1 tecnico' : 'avvisati ' + r.avvisati + ' tecnici'}.` : 'Meeting salvato.', 4500); return route();
+  },
+  async mdel(el) {
+    if (!confirm('Eliminare il meeting? Se è collegato a una trasferta, i tecnici ricevono l\'avviso «meeting annullato».')) return;
+    await aj('/api/meeting/del', { json: { id: el.dataset.m } }); chiudi(); S.meet = null; toast('Meeting eliminato.'); return route();
+  },
+  maggiorna() { S.mForza = true; return pCal(); },
+  async mset() {
+    const key = $('#mo_key').value.trim(), cal = $('#mo_cal').value;
+    try { await aj('/api/motion/set', { json: { key, cal } }); S.mcfg = null; toast('Motion collegato.'); return pImp(); } catch (x) { toast(x.message, 7000); }
+  },
+  async mscollega() {
+    if (!confirm('Scollegare Motion? La chiave viene cancellata dal server; i meeting già importati restano.')) return;
+    await aj('/api/motion/del', { json: {} }); S.mcfg = null; S.src = (S.src || []).filter(x => x !== 'motion'); toast('Motion scollegato.'); return pImp();
   },
   gmostra(el) { const i = document.getElementById(el.dataset.t), on = el.checked; if (i) i.classList.toggle('mask', !on); setTimeout(() => { el.checked = on; }); },       // il gestore dei clic fa preventDefault: rimetto lo stato scelto
   gcnuovo() {
